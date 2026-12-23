@@ -1,0 +1,102 @@
+schema_version: '2.0'
+domain: quality
+entries:
+- id: spoke:qa-scenarios-index
+  title: QA Scenarios, M1..M5 Certification & Historical Evaluation Index
+  path: specs/quality/qa-scenarios-index.md
+  hub: QUALITY_AND_RELEASE.md
+  status: ACTIVE
+  task_status: completed
+  summary: Index of M1..M5 simulation cases, Epic-19 anti-Goodhart KPIs, and preserved
+    legacy evaluation reports
+  applies_when: Planning QA runs, user simulation, or Epic certification
+  apply_to_globs:
+  - tests/**
+  - specs/quality/**
+  tags:
+  - qa
+  - simulate-user
+  - certification
+  - m1-m5
+  token_estimate: 354
+  defines_anchors:
+  - '[@spoke:qa-scenarios-index]'
+  references_anchors:
+  - '[@hub:QUALITY]'
+  links_to:
+  - '[@hub:QUALITY]'
+  linked_from: []
+- id: spoke:quality-gates
+  title: Quality Gates, Constitutional Floor & Brownfield Debt Ratchet
+  path: specs/quality/quality-gates.md
+  hub: QUALITY_AND_RELEASE.md
+  status: ACTIVE
+  task_status: completed
+  summary: Mandatory pre-merge and release gates plus documented brownfield baseline
+    debt
+  applies_when: Evaluating story readiness, PR gates, or baseline debt
+  apply_to_globs:
+  - tests/**
+  - specs/quality/**
+  tags:
+  - gates
+  - debt-ratchet
+  - ci
+  token_estimate: 439
+  defines_anchors:
+  - '[@spoke:quality-gates]'
+  references_anchors:
+  - '[@hub:QUALITY]'
+  links_to:
+  - '[@hub:QUALITY]'
+  linked_from: []
+- id: spoke:release-and-rollback
+  title: 4-Channel Release, Canary Rollout & Rollback Playbook
+  path: specs/quality/release-and-rollback.md
+  hub: QUALITY_AND_RELEASE.md
+  status: ACTIVE
+  task_status: completed
+  summary: Build, signing, canary distribution, and expand-contract rollback procedures
+    across CLI, Desktop, Plugin Pack, and OCI
+  applies_when: Preparing releases, canary rollouts, updater signatures, or rollbacks
+  apply_to_globs:
+  - tests/**
+  - specs/quality/**
+  tags:
+  - release
+  - rollback
+  - ed25519
+  - canary
+  token_estimate: 397
+  defines_anchors:
+  - '[@spoke:release-and-rollback]'
+  references_anchors:
+  - '[@hub:QUALITY]'
+  links_to:
+  - '[@hub:QUALITY]'
+  linked_from: []
+- id: spoke:test-strategy
+  title: Verification Pyramid & Test Suite Inventory (319 Test Files)
+  path: specs/quality/test-strategy.md
+  hub: QUALITY_AND_RELEASE.md
+  status: ACTIVE
+  task_status: completed
+  summary: Unit, integration, security, Rust workspace, Playwright E2E, and sealed
+    eval layers
+  applies_when: Designing RED-to-GREEN tests or running CI verification
+  apply_to_globs:
+  - tests/**
+  - specs/quality/**
+  tags:
+  - testing
+  - vitest
+  - playwright
+  - cargo-test
+  token_estimate: 384
+  defines_anchors:
+  - '[@spoke:test-strategy]'
+  references_anchors:
+  - '[@hub:QUALITY]'
+  links_to:
+  - '[@hub:QUALITY]'
+  linked_from: []

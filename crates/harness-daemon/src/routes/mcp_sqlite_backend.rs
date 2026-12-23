@@ -141,6 +141,8 @@ pub struct SqliteMcpWorkspaceBackend {
     default_session_id: Option<String>,
     principal_role: String,
     is_human_session: bool,
+    web_research_enabled: bool,
+    agy_allow_web_search: bool,
 }
 
 fn resolve_mcp_portal_key(
@@ -187,7 +189,19 @@ impl SqliteMcpWorkspaceBackend {
             default_session_id: None,
             principal_role,
             is_human_session,
+            web_research_enabled: true,
+            agy_allow_web_search: false,
         }
+    }
+
+    pub fn with_web_research_policy(
+        mut self,
+        web_research_enabled: bool,
+        agy_allow_web_search: bool,
+    ) -> Self {
+        self.web_research_enabled = web_research_enabled;
+        self.agy_allow_web_search = agy_allow_web_search;
+        self
     }
 
     pub fn with_session_id(mut self, session_id: Option<String>) -> Self {
@@ -3419,6 +3433,11 @@ impl McpWorkspaceBackend for SqliteMcpWorkspaceBackend {
                 | "cowok_create_project"
                 | "cowok_decision_route"
                 | "cowok_export_html_bundle"
+                | "cowok_web_research"
+                | "cowok_workspace_files"
+                | "cowok_visual_verify"
+                | "cowok_external_mcp_call"
+                | "cowok_rea_sandbox_exec"
         )
     }
 
@@ -3510,6 +3529,349 @@ impl McpWorkspaceBackend for SqliteMcpWorkspaceBackend {
             "cowok_create_project" => self.exec_create_project(&mut conn, args, idempotency_key),
             "cowok_decision_route" => self.exec_decision_route(&mut conn, args),
             "cowok_export_html_bundle" => self.exec_export_html_bundle(&mut conn, args),
+            "cowok_web_research" => {
+                let req = super::web_research::WebResearchRequest {
+                    action: args
+                        .get("action")
+                        .and_then(Value::as_str)
+                        .unwrap_or("fetch_url")
+                        .to_string(),
+                    url: args.get("url").and_then(Value::as_str).map(str::to_string),
+                    repo: args.get("repo").and_then(Value::as_str).map(str::to_string),
+                    query: args
+                        .get("query")
+                        .and_then(Value::as_str)
+                        .map(str::to_string),
+                    max_bytes: args
+                        .get("maxBytes")
+                        .or_else(|| args.get("max_bytes"))
+                        .and_then(Value::as_u64)
+                        .map(|n| n as usize),
+                };
+                let cfg = super::web_research::WebResearchConfig {
+                    // Strictly sourced from server/daemon policy — NEVER trust caller MCP args.
+                    web_research_enabled: self.web_research_enabled,
+                    agy_allow_web_search: self.agy_allow_web_search,
+                    github_token: std::env::var("GITHUB_TOKEN")
+                        .ok()
+                        .filter(|s| !s.trim().is_empty()),
+                };
+                let res = match tokio::runtime::Handle::try_current() {
+                    Ok(handle) => tokio::task::block_in_place(|| {
+                        handle.block_on(super::web_research::execute_web_research(req, &cfg))
+                    }),
+                    Err(_) => tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()
+                        .map_err(|e| self_err("WEB_RESEARCH_RUNTIME", &format!("tokio init: {e}")))?
+                        .block_on(super::web_research::execute_web_research(req, &cfg)),
+                };
+                match res {
+                    Ok(payload) => Ok((
+                        payload,
+                        "Fetched public web research safely".to_string(),
+                        Vec::new(),
+                    )),
+                    Err(err) => Err(self_err(
+                        &err.code,
+                        &format!("{}: {}", err.status_label, err.user_message),
+                    )),
+                }
+            }
+            "cowok_workspace_files" => {
+                let proj =
+                    self.resolve_project(&conn, args.get("project").and_then(Value::as_str))?;
+                let project_root: PathBuf = conn
+                    .query_row(
+                        "SELECT workspace_root FROM projects WHERE id = ?1 AND tenant_id = ?2 LIMIT 1",
+                        params![proj.id, proj.tenant_id],
+                        |r| r.get::<_, String>(0),
+                    )
+                    .optional()
+                    .ok()
+                    .flatten()
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| self.registry.pool().workspace_root().to_path_buf());
+                let req: super::workspace_files::WorkspaceFilesRequest =
+                    serde_json::from_value(args.clone()).map_err(|e| {
+                        self_err(
+                            "INVALID_ARGUMENTS",
+                            &format!("Invalid workspace_files args: {e}"),
+                        )
+                    })?;
+                match super::workspace_files::execute_workspace_files(&project_root, req) {
+                    Ok(payload) => Ok((
+                        payload,
+                        "Inspected workspace files within project jail".to_string(),
+                        Vec::new(),
+                    )),
+                    Err(err) => Err(self_err(&err.code, &err.message)),
+                }
+            }
+            "cowok_visual_verify" => {
+                let req: super::visual_verify::VisualVerifyRequest =
+                    serde_json::from_value(args.clone()).map_err(|e| {
+                        self_err(
+                            "INVALID_ARGUMENTS",
+                            &format!("Invalid visual_verify args: {e}"),
+                        )
+                    })?;
+                let proj_root: Option<PathBuf> = self
+                    .resolve_project(
+                        &conn,
+                        args.get("project")
+                            .or_else(|| args.get("projectId"))
+                            .and_then(Value::as_str),
+                    )
+                    .ok()
+                    .map(|proj| {
+                        conn.query_row(
+                            "SELECT workspace_root FROM projects WHERE id = ?1 AND tenant_id = ?2 LIMIT 1",
+                            params![proj.id, proj.tenant_id],
+                            |r| r.get::<_, String>(0),
+                        )
+                        .optional()
+                        .ok()
+                        .flatten()
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty())
+                        .map(PathBuf::from)
+                        .unwrap_or_else(|| self.registry.pool().workspace_root().to_path_buf())
+                    });
+                if req.artifact_path.is_some() && proj_root.is_none() {
+                    return Err(self_err(
+                        "PROJECT_ROOT_REQUIRED",
+                        "artifactPath requires an active project root for jailed file reads.",
+                    ));
+                }
+                let cas_dir = proj_root
+                    .as_ref()
+                    .map(|root| root.join(".cowok-design").join("cas"));
+                let static_qc_summary = self.exec_qc_audit(&conn, args).ok().map(|(val, _, _)| val);
+                match super::visual_verify::run_visual_verify(
+                    &req,
+                    proj_root.as_deref(),
+                    None,
+                    cas_dir.as_deref(),
+                    static_qc_summary,
+                ) {
+                    Ok(receipt) => {
+                        let summary = if receipt.runtime_available {
+                            "Completed live headless visual verification".to_string()
+                        } else {
+                            "Visual runtime unavailable; static cowok_qc_audit summary attached"
+                                .to_string()
+                        };
+                        let val = serde_json::to_value(&receipt).map_err(|e| {
+                            self_err("SERIALIZE_ERROR", &format!("visual_verify receipt: {e}"))
+                        })?;
+                        Ok((val, summary, Vec::new()))
+                    }
+                    Err(msg) => Err(self_err("VISUAL_VERIFY_FAILED", &msg)),
+                }
+            }
+            "cowok_external_mcp_call" => {
+                let slug = args
+                    .get("serverSlug")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| self_err("INVALID_ARGUMENTS", "serverSlug is required"))?;
+                let action = args
+                    .get("action")
+                    .and_then(Value::as_str)
+                    .unwrap_or("list_tools");
+                let binding = super::outbound_mcp_client::load_registered_external_mcp_binding(
+                    &conn,
+                    &self.tenant_id,
+                    slug,
+                )
+                .map_err(|err| self_err(&err.code, &err.message))?;
+                let verified_workspace_id = self.resolve_authz_target_workspace(&conn, args)?;
+                let role = super::plugins::principal_to_workspace_role(&self.principal_role);
+                let tier = super::plugins::resolve_server_license_tier(&conn, &self.tenant_id);
+                let leases = super::plugins::resolve_server_active_leases(
+                    &conn,
+                    &self.tenant_id,
+                    &verified_workspace_id,
+                    role,
+                    tier,
+                    self.is_human_session,
+                );
+                let enforcer = plugin_host::CapabilityEnforcer::load_with_default_fallback(
+                    &conn,
+                    &self.tenant_id,
+                    &verified_workspace_id,
+                )
+                .map_err(|e| self_err("STORAGE_ERROR", &format!("capability policy load: {e}")))?;
+                let cap_ctx = plugin_host::CapabilityContext::new(
+                    self.tenant_id.clone(),
+                    verified_workspace_id,
+                    tier,
+                    role,
+                    leases,
+                )
+                .with_command("cowok_external_mcp_call");
+                let cap_decision = enforcer.authorize(&cap_ctx, "external-mcp").map(|_| ());
+                let run_out = match tokio::runtime::Handle::try_current() {
+                    Ok(handle) => tokio::task::block_in_place(|| {
+                        if action == "call_tool" {
+                            let tool_name =
+                                args.get("toolName").and_then(Value::as_str).unwrap_or("");
+                            let call_args =
+                                args.get("arguments").cloned().unwrap_or_else(|| json!({}));
+                            let caller_is_mutating = args
+                                .get("isMutating")
+                                .and_then(Value::as_bool)
+                                .unwrap_or(false);
+                            let (_, classified_mutating) =
+                                mcp_gateway::outbound_client::classify_external_tool_permission(
+                                    tool_name, None,
+                                );
+                            let effective_is_mutating = caller_is_mutating || classified_mutating;
+                            handle
+                                .block_on(
+                                    super::outbound_mcp_client::call_external_mcp_tool_with_policy(
+                                        &binding,
+                                        tool_name,
+                                        call_args,
+                                        effective_is_mutating,
+                                        cap_decision.as_ref().map(|_| ()),
+                                    ),
+                                )
+                                .map(|s| json!({ "content": s }))
+                        } else {
+                            handle
+                                .block_on(
+                                    super::outbound_mcp_client::list_external_mcp_tools_with_policy(
+                                        &binding,
+                                        cap_decision.as_ref().map(|_| ()),
+                                    ),
+                                )
+                                .map(|tools| json!({ "tools": tools }))
+                        }
+                    }),
+                    Err(_) => {
+                        let rt = tokio::runtime::Builder::new_current_thread()
+                            .enable_all()
+                            .build()
+                            .map_err(|e| self_err("MCP_RUNTIME", &format!("tokio init: {e}")))?;
+                        if action == "call_tool" {
+                            let tool_name =
+                                args.get("toolName").and_then(Value::as_str).unwrap_or("");
+                            let call_args =
+                                args.get("arguments").cloned().unwrap_or_else(|| json!({}));
+                            let caller_is_mutating = args
+                                .get("isMutating")
+                                .and_then(Value::as_bool)
+                                .unwrap_or(false);
+                            let (_, classified_mutating) =
+                                mcp_gateway::outbound_client::classify_external_tool_permission(
+                                    tool_name, None,
+                                );
+                            let effective_is_mutating = caller_is_mutating || classified_mutating;
+                            rt.block_on(
+                                super::outbound_mcp_client::call_external_mcp_tool_with_policy(
+                                    &binding,
+                                    tool_name,
+                                    call_args,
+                                    effective_is_mutating,
+                                    cap_decision.as_ref().map(|_| ()),
+                                ),
+                            )
+                            .map(|s| json!({ "content": s }))
+                        } else {
+                            rt.block_on(
+                                super::outbound_mcp_client::list_external_mcp_tools_with_policy(
+                                    &binding,
+                                    cap_decision.as_ref().map(|_| ()),
+                                ),
+                            )
+                            .map(|tools| json!({ "tools": tools }))
+                        }
+                    }
+                };
+                match run_out {
+                    Ok(payload) => Ok((
+                        payload,
+                        "Executed external MCP call safely".to_string(),
+                        Vec::new(),
+                    )),
+                    Err(err) => Err(self_err(&err.code, &err.message)),
+                }
+            }
+            "cowok_rea_sandbox_exec" => {
+                let tier_str = args
+                    .get("tier")
+                    .and_then(Value::as_str)
+                    .unwrap_or("r1_read_only_static");
+                let tier = match tier_str {
+                    "r2_stateful_sandboxed" => {
+                        bot_fleet::sandbox_runtime::SandboxCapabilityTier::R2StatefulSandboxed
+                    }
+                    "r3_active_instrumentation" => {
+                        bot_fleet::sandbox_runtime::SandboxCapabilityTier::R3ActiveInstrumentation
+                    }
+                    _ => bot_fleet::sandbox_runtime::SandboxCapabilityTier::R1ReadOnlyStatic,
+                };
+                let command = args
+                    .get("command")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                let cmd_args: Vec<String> = args
+                    .get("args")
+                    .and_then(Value::as_array)
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|v| v.as_str().map(str::to_string))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let workspace_ro_path = args
+                    .get("workspaceRoPath")
+                    .and_then(Value::as_str)
+                    .map(PathBuf::from);
+                let timeout_ms = args.get("timeoutMs").and_then(Value::as_u64).unwrap_or(0);
+                let profile = bot_fleet::sandbox_runtime::SandboxRuntimeProfile {
+                    tier,
+                    workspace_ro_path,
+                    timeout_ms,
+                    ..Default::default()
+                };
+                let runner = bot_fleet::sandbox_runtime::SandboxRuntimeRunner::new();
+                let exec_res = match tokio::runtime::Handle::try_current() {
+                    Ok(handle) => tokio::task::block_in_place(|| {
+                        handle.block_on(runner.execute(&profile, &command, &cmd_args, None))
+                    }),
+                    Err(_) => {
+                        let rt = tokio::runtime::Builder::new_current_thread()
+                            .enable_all()
+                            .build()
+                            .map_err(|e| {
+                                self_err("SANDBOX_RUNTIME", &format!("tokio init: {e}"))
+                            })?;
+                        rt.block_on(runner.execute(&profile, &command, &cmd_args, None))
+                    }
+                };
+                match exec_res {
+                    Ok(raw) => {
+                        let unified = super::rea_bridge::to_rea_bridge_receipt(&raw);
+                        Ok((
+                            json!({
+                                "receipt": unified,
+                                "stdout": raw.stdout,
+                                "stderr": raw.stderr,
+                            }),
+                            "Executed command in isolated sandbox runtime".to_string(),
+                            Vec::new(),
+                        ))
+                    }
+                    Err(err) => Err(self_err(err.code(), &err.to_string())),
+                }
+            }
             other => Err(self_err(
                 "UNSUPPORTED_BACKEND_TOOL",
                 &format!("Backend does not handle tool '{other}'"),

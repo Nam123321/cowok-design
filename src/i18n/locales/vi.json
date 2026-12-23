@@ -282,7 +282,23 @@
     "mentionVaultBadge": "Tệp",
     "fileMentionEmpty": "Chưa có tệp nào trong dự án",
     "dropAttachTrayHint": "Thả để đính kèm vào khung chat",
-    "dropInsertInlineTagHint": "Thả để chèn thẻ gọn tại con trỏ"
+    "dropInsertInlineTagHint": "Thả để chèn thẻ gọn tại con trỏ",
+    "jitPermission": {
+      "approveOnce": "Cho phép 1 lần",
+      "deny": "Từ chối",
+      "customAnswer": "Trả lời khác",
+      "customPlaceholder": "Nhập chỉ dẫn của bạn...",
+      "submitCustom": "Gửi",
+      "revealParams": "Hiện",
+      "hideParams": "Ẩn",
+      "resolvedApproved": "Đã cho phép 1 lần",
+      "resolvedDenied": "Đã từ chối",
+      "resolvedCustom": "Đã trả lời",
+      "cancelledNotice": "Yêu cầu đã hủy",
+      "submitError": "Không gửi được phản hồi. Vui lòng thử lại.",
+      "parallelRound": "song song",
+      "roundSteps": "bước"
+    }
   },
   "canvas": {
     "userflowLens": "Luồng người dùng",
@@ -809,7 +825,29 @@
     "minutesDefaultSuffix": "phút (Mặc định)",
     "minutesUnit": "phút",
     "spellCheckTitle": "Tự động kiểm tra & sửa lỗi chính tả (Spellcheck)",
-    "spellCheckDesc": "Tắt mặc định để không tự đổi từ khi gõ tiếng Việt hoặc tên kỹ thuật/code trong khung chat."
+    "spellCheckDesc": "Tắt mặc định để không tự đổi từ khi gõ tiếng Việt hoặc tên kỹ thuật/code trong khung chat.",
+    "webResearch": {
+      "cardTitle": "Nghiên cứu Web & Tìm kiếm",
+      "cardSubtitle": "Quản lý cách Cowok đọc tài liệu công khai và GitHub repo. Mạng nội bộ và cổng bị cấm luôn được chặn tự động.",
+      "enabledTitle": "Cho phép đọc trang web & GitHub công khai",
+      "enabledDesc": "Cho phép đọc trang HTTPS và GitHub repo công khai với lớp bảo vệ SSRF, DNS-pinning và kiểm tra bản quyền.",
+      "agySearchTitle": "Bật tìm kiếm web riêng cho Antigravity (agy)",
+      "sessionOnlyBadge": "Chỉ áp dụng theo phiên",
+      "agySearchDesc": "Cấp quyền search_web giới hạn trong phiên hiện tại. Không bao giờ bỏ qua các quyền công cụ khác.",
+      "agyRequiresParent": "Bật Nghiên cứu Web ở trên trước để kích hoạt tìm kiếm theo phiên.",
+      "guardSummary": "Bảo vệ luôn bật: chỉ HTTPS, DNS pinning, chặn mạng nội bộ, chặn cổng cấm và kiểm tra bản quyền/ToS."
+    },
+    "visualVerifyUnavailableTitle": "Không khả dụng kiểm chứng trình duyệt trực tiếp",
+    "visualVerifyUnavailableBody": "Không tìm thấy trình duyệt Chromium cục bộ. Kiểm toán QC tĩnh ({{fallback}}) vẫn sẵn sàng và không tạo biên nhận đạt giả.",
+    "externalMcpTitle": "Máy chủ MCP ngoài & Chính sách công cụ",
+    "externalMcpDesc": "Máy chủ từ xa bắt buộc dùng HTTPS kèm bảo vệ SSRF ghim DNS. Công cụ có ghi dữ liệu mặc định bị tắt trừ khi bật thủ công.",
+    "externalMcpEmpty": "Chưa cấu hình máy chủ MCP ngoài nào.",
+    "externalMcpHideBtn": "Ẩn",
+    "externalMcpRevealBtn": "Hiện",
+    "externalMcpEnabledLabel": "Đã bật",
+    "externalMcpAllowMutatingLabel": "Cho phép công cụ thay đổi dữ liệu",
+    "externalMcpAllowMutatingWarning": "Cảnh báo: cho phép ghi hoặc thay đổi trạng thái bên ngoài. Nên giữ tắt trừ khi thực sự cần.",
+    "mcpHttpsRequiredError": "Máy chủ MCP từ xa phải dùng https:// và không chứa thông tin đăng nhập nhúng."
   },
   "flow": {
     "dagCanvas": "Khung đồ thị DAG 2D",

@@ -282,7 +282,23 @@
     "mentionVaultBadge": "文件",
     "fileMentionEmpty": "暂无项目文件",
     "dropAttachTrayHint": "松开以附加到聊天",
-    "dropInsertInlineTagHint": "松开以在光标处插入标签"
+    "dropInsertInlineTagHint": "松开以在光标处插入标签",
+    "jitPermission": {
+      "approveOnce": "仅允许一次",
+      "deny": "拒绝",
+      "customAnswer": "自定义回复",
+      "customPlaceholder": "输入你的指示...",
+      "submitCustom": "发送",
+      "revealParams": "显示",
+      "hideParams": "隐藏",
+      "resolvedApproved": "已允许一次",
+      "resolvedDenied": "已拒绝",
+      "resolvedCustom": "已回复",
+      "cancelledNotice": "请求已取消",
+      "submitError": "无法发送回复，请重试。",
+      "parallelRound": "并行",
+      "roundSteps": "步"
+    }
   },
   "canvas": {
     "userflowLens": "用户流程",
@@ -809,7 +825,29 @@
     "minutesDefaultSuffix": "分钟（默认）",
     "minutesUnit": "分钟",
     "spellCheckTitle": "自动纠错与拼写检查",
-    "spellCheckDesc": "默认关闭，避免在聊天中自动改写技术术语或代码名称。"
+    "spellCheckDesc": "默认关闭，避免在聊天中自动改写技术术语或代码名称。",
+    "webResearch": {
+      "cardTitle": "网页研究与搜索",
+      "cardSubtitle": "控制 Cowok 如何读取公开文档和 GitHub 仓库。内网与受限端口始终自动拦截。",
+      "enabledTitle": "启用网页研究",
+      "enabledDesc": "允许在 SSRF、DNS 固定及许可证防护下读取公开 HTTPS 页面和 GitHub 仓库。",
+      "agySearchTitle": "允许 Agy 网页搜索",
+      "sessionOnlyBadge": "仅限当前会话",
+      "agySearchDesc": "仅在当前会话授予受限的 search_web 权限，绝不绕过其他工具权限。",
+      "agyRequiresParent": "请先开启上方的网页研究以启用会话级搜索。",
+      "guardSummary": "始终启用：仅 HTTPS、DNS 固定、拦截内网/本地网络、拦截禁止端口以及许可证/ToS 限制。"
+    },
+    "visualVerifyUnavailableTitle": "实时浏览器视觉验证不可用",
+    "visualVerifyUnavailableBody": "未检测到本地 Chromium。静态 QC 审计（{{fallback}}）仍可正常使用，不会伪造通过回执。",
+    "externalMcpTitle": "外部 MCP 服务器与工具策略",
+    "externalMcpDesc": "远程服务器必须使用带 DNS 固定 SSRF 防护的 HTTPS。修改类工具默认禁用，需手动显式开启。",
+    "externalMcpEmpty": "尚未配置外部 MCP 服务器。",
+    "externalMcpHideBtn": "隐藏",
+    "externalMcpRevealBtn": "显示",
+    "externalMcpEnabledLabel": "已启用",
+    "externalMcpAllowMutatingLabel": "允许修改类工具",
+    "externalMcpAllowMutatingWarning": "警告：允许外部写入或状态变更。除非确有需要，否则请保持关闭。",
+    "mcpHttpsRequiredError": "远程 MCP 服务器必须使用不含嵌入凭据的 https://。"
   },
   "flow": {
     "dagCanvas": "DAG 2D 画布",

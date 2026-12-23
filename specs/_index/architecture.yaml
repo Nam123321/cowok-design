@@ -1,0 +1,135 @@
+schema_version: '2.0'
+domain: architecture
+entries:
+- id: spoke:adr-registry
+  title: ADR & TDR Decision Registry (ADR-001..ADR-010, TDR-001..TDR-008)
+  path: specs/architecture/adr-registry.md
+  hub: ARCHITECTURE.md
+  status: ACTIVE
+  task_status: completed
+  summary: Canonical index of all accepted Architecture and Technical Decision Records
+    pointing to preserved verbatim files in _iwish-output/
+  applies_when: Checking 1-Way Door architectural decisions or justifying structural
+    pivots
+  apply_to_globs:
+  - crates/**
+  - src/features/**
+  - specs/architecture/**
+  - src/api/**
+  - src/app/**
+  - src/assets/**
+  - src/components/**
+  - src/hooks/**
+  - src/host/**
+  - src/i18n/**
+  - src/lib/**
+  - src/pages/**
+  - src/plugins/**
+  - src/portals/**
+  - packages/**
+  - prisma/**
+  tags:
+  - adr
+  - tdr
+  - decisions
+  token_estimate: 1003
+  defines_anchors:
+  - '[@spoke:adr-registry]'
+  - '[@adr:ADR-001]'
+  - '[@adr:ADR-002]'
+  - '[@adr:ADR-003]'
+  - '[@adr:ADR-004]'
+  - '[@adr:ADR-006]'
+  - '[@adr:ADR-007]'
+  - '[@adr:ADR-009]'
+  - '[@adr:ADR-010]'
+  - '[@adr:TDR-001]'
+  - '[@adr:TDR-002]'
+  - '[@adr:TDR-003]'
+  - '[@adr:TDR-004]'
+  - '[@adr:TDR-005]'
+  - '[@adr:TDR-006]'
+  - '[@adr:TDR-007]'
+  - '[@adr:TDR-008]'
+  references_anchors:
+  - '[@hub:ARCHITECTURE]'
+  links_to:
+  - '[@hub:ARCHITECTURE]'
+  linked_from: []
+- id: spoke:colocation-profile
+  title: Monorepo Colocation & Boundary Profile
+  path: specs/architecture/colocation-profile.md
+  hub: ARCHITECTURE.md
+  status: ACTIVE
+  task_status: completed
+  summary: Canonical directory ownership rules across crates/, src/, packages/, prisma/,
+    tests/, and specs/
+  applies_when: Creating or moving modules, routes, features, migrations, or tests
+  apply_to_globs:
+  - crates/**
+  - src/features/**
+  - specs/architecture/**
+  - src/api/**
+  - src/app/**
+  - src/assets/**
+  - src/components/**
+  - src/hooks/**
+  - src/host/**
+  - src/i18n/**
+  - src/lib/**
+  - src/pages/**
+  - src/plugins/**
+  - src/portals/**
+  - packages/**
+  - prisma/**
+  tags:
+  - colocation
+  - monorepo
+  - boundaries
+  token_estimate: 587
+  defines_anchors:
+  - '[@spoke:colocation-profile]'
+  references_anchors:
+  - '[@hub:ARCHITECTURE]'
+  links_to:
+  - '[@hub:ARCHITECTURE]'
+  linked_from: []
+- id: spoke:tech-stack-phasing
+  title: Tech Stack Profile & Scale-Phase Capacity Thresholds
+  path: specs/architecture/tech-stack-phasing.md
+  hub: ARCHITECTURE.md
+  status: ACTIVE
+  task_status: completed
+  summary: Exact production stack versions and Phase 1 -> Phase 2 capacity transition
+    triggers
+  applies_when: Evaluating stack dependencies, performance budgets, or scaling triggers
+  apply_to_globs:
+  - crates/**
+  - src/features/**
+  - specs/architecture/**
+  - src/api/**
+  - src/app/**
+  - src/assets/**
+  - src/components/**
+  - src/hooks/**
+  - src/host/**
+  - src/i18n/**
+  - src/lib/**
+  - src/pages/**
+  - src/plugins/**
+  - src/portals/**
+  - packages/**
+  - prisma/**
+  tags:
+  - stack
+  - capacity
+  - phasing
+  - performance
+  token_estimate: 530
+  defines_anchors:
+  - '[@spoke:tech-stack-phasing]'
+  references_anchors:
+  - '[@hub:ARCHITECTURE]'
+  links_to:
+  - '[@hub:ARCHITECTURE]'
+  linked_from: []

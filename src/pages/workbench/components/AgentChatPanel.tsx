@@ -1,11 +1,18 @@
 // @story 04.1, 04.4
 // @implements AC-02, AC-04 (Left-Open Chat Drawer with Node Scope Chips, Zero useEffect)
 import React, { useEffect, useState } from "react";
+import { apiBotFleet } from "../../../api/bot-fleet";
 import { BrandIcon } from "../../../components/ui/BrandIcon";
 import { CowokToast } from "../../../components/ui/CowokToast";
+import {
+  JitPermissionCard,
+  type JitPermissionCardStatus,
+  type JitPermissionDecisionSubmission,
+} from "../../../components/workbench/JitPermissionCard";
 import { persistPastedChatFiles } from "../../../features/chat-vault/chat-image-preview-store";
 import { useFormatter } from "../../../hooks/useFormatter";
 import { useTranslation } from "../../../hooks/useTranslation";
+import type { JitPermissionCard as JitPermissionCardData } from "../../../lib/validations/bot-fleet";
 import type { DeliverableKind } from "../../../lib/validations/deliverables";
 import { sharedChatStore, toSessionChatKey } from "../../../features/flow/store/shared-chat-sync";
 import {
@@ -62,6 +69,10 @@ export interface AgentChatPanelProps {
     carryoverSummary?: string;
     draftText?: string;
   }) => void;
+  pendingPermissionCard?: JitPermissionCardData | null;
+  pendingPermissionStatus?: JitPermissionCardStatus;
+  pendingPermissionError?: string | null;
+  onPermissionDecision?: (submission: JitPermissionDecisionSubmission) => Promise<void> | void;
 }
 
 const LEARN_ICON_SIZE = 11;
@@ -147,6 +158,18 @@ const AgentChatExpandedBody: React.FC<{
   const { props, chat, learn } = p;
   const { t, sessionKey, bookmarks, queue, candidateInsight, activeHitlQuestion, conversationMessageCount, handleQueueSend, handlePasteBinaryFiles, onProposeCta } = useExpandedChatTurnState({ props, chat, learn });
   const [pointerDragState, setPointerDragState] = useState<CanvasTabDragState | null>(null);
+  const [livePermStatus, setLivePermStatus] = useState<JitPermissionCardStatus>("pending");
+  const [livePermError, setLivePermError] = useState<string | null>(null);
+  const [dismissedPermId, setDismissedPermId] = useState<string | null>(null);
+  const rawLivePermCard = chat.liveStream?.pendingPermissionCard ?? null;
+  const activePermissionCard =
+    props.pendingPermissionCard ??
+    (rawLivePermCard && rawLivePermCard.requestId !== dismissedPermId ? rawLivePermCard : null);
+
+  useEffect(() => {
+    setLivePermStatus("pending");
+    setLivePermError(null);
+  }, [activePermissionCard?.requestId]);
 
   useEffect(() => {
     if (typeof window === "undefined") return undefined;
@@ -285,6 +308,29 @@ const AgentChatExpandedBody: React.FC<{
           chat.dispatchExplicitTurn({ text: pickedTitles.length > 0 ? `${pickedTitles.join(", ")} — ${customText}` : customText });
         }}
       />
+      {activePermissionCard && (
+        <JitPermissionCard
+          card={activePermissionCard}
+          status={props.pendingPermissionCard ? props.pendingPermissionStatus : livePermStatus}
+          errorMessage={props.pendingPermissionCard ? props.pendingPermissionError : livePermError}
+          onDecision={async (submission) => {
+            if (props.onPermissionDecision) {
+              await props.onPermissionDecision(submission);
+              return;
+            }
+            setLivePermStatus("submitting");
+            setLivePermError(null);
+            try {
+              await apiBotFleet.submitPermissionDecision(submission);
+              setLivePermStatus("resolved");
+              setDismissedPermId(submission.requestId);
+            } catch (err) {
+              setLivePermStatus("pending");
+              setLivePermError(err instanceof Error ? err.message : String(err));
+            }
+          }}
+        />
+      )}
       <ChatQueueTray items={queue.queuedTurns} onEdit={queue.editQueuedTurn} onRunNow={queue.runQueuedTurnNow} onRemove={queue.removeQueuedTurn} />
       <LeftChatScopeChips projectId={props.projectId} sessionId={props.activeSessionId} selectedNodes={props.selectedNodes || []} activeElementFfId={props.activeElementFfId} onClearElementFfId={props.onClearElementFfId} onDeselectNode={props.onDeselectNode} onFocusNode={props.onFocusNode} />
       <AgentChatComposer

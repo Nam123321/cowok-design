@@ -1,0 +1,121 @@
+schema_version: '2.0'
+domain: ai
+entries:
+- id: spoke:model-routing-policy
+  title: Model Routing, BYOS/BYOK Gateways & KV-Cache Policy
+  path: specs/ai/model-routing-policy.md
+  hub: AI_AND_AGENTS.md
+  status: ACTIVE
+  task_status: completed
+  summary: Provider-native KV-cache policy, BYOS ManualOnly rule, and Decision Engine
+    cascade tiers
+  applies_when: Configuring LLM providers, BYOS CLI adapters, or caching headers
+  apply_to_globs:
+  - crates/**
+  - specs/ai/**
+  - src/api/**
+  - src/app/**
+  - src/assets/**
+  - src/components/**
+  - src/features/**
+  - src/hooks/**
+  - src/host/**
+  - src/i18n/**
+  - src/lib/**
+  - src/pages/**
+  - src/plugins/**
+  - src/portals/**
+  - packages/**
+  - prisma/**
+  tags:
+  - models
+  - byos
+  - byok
+  - kv-cache
+  - routing
+  token_estimate: 453
+  defines_anchors:
+  - '[@spoke:model-routing-policy]'
+  references_anchors:
+  - '[@hub:AI]'
+  links_to:
+  - '[@hub:AI]'
+  linked_from: []
+- id: spoke:prompt-templates-registry
+  title: Prompt Architecture, 2-Breakpoint Compiler & FinOps
+  path: specs/ai/prompt-templates-registry.md
+  hub: AI_AND_AGENTS.md
+  status: ACTIVE
+  task_status: completed
+  summary: 2-Breakpoint static/dynamic prompt compiler, progressive disclosure skill
+    loading, and anti-Goodhart usage accounting
+  applies_when: Editing system prompts, skill frontmatter, or token/telemetry tracking
+  apply_to_globs:
+  - crates/**
+  - specs/ai/**
+  - src/api/**
+  - src/app/**
+  - src/assets/**
+  - src/components/**
+  - src/features/**
+  - src/hooks/**
+  - src/host/**
+  - src/i18n/**
+  - src/lib/**
+  - src/pages/**
+  - src/plugins/**
+  - src/portals/**
+  - packages/**
+  - prisma/**
+  tags:
+  - prompts
+  - caching
+  - finops
+  - telemetry
+  token_estimate: 388
+  defines_anchors:
+  - '[@spoke:prompt-templates-registry]'
+  references_anchors:
+  - '[@hub:AI]'
+  links_to:
+  - '[@hub:AI]'
+  linked_from: []
+- id: spoke:rag-and-graph-topology
+  title: Tenant-Scoped FTS5 RAG & Context Compiler Topology
+  path: specs/ai/rag-and-graph-topology.md
+  hub: AI_AND_AGENTS.md
+  status: ACTIVE
+  task_status: completed
+  summary: Local SQLite FTS5 RAG over .cowok-design/inputs/*, 3-zone skill router,
+    and IDPI untrusted data framing
+  applies_when: Working on document retrieval, skill discovery, or context slicing
+  apply_to_globs:
+  - crates/**
+  - specs/ai/**
+  - src/api/**
+  - src/app/**
+  - src/assets/**
+  - src/components/**
+  - src/features/**
+  - src/hooks/**
+  - src/host/**
+  - src/i18n/**
+  - src/lib/**
+  - src/pages/**
+  - src/plugins/**
+  - src/portals/**
+  - packages/**
+  - prisma/**
+  tags:
+  - rag
+  - fts5
+  - context-compiler
+  - idpi
+  token_estimate: 337
+  defines_anchors:
+  - '[@spoke:rag-and-graph-topology]'
+  references_anchors:
+  - '[@hub:AI]'
+  links_to:
+  - '[@hub:AI]'
+  linked_from: []

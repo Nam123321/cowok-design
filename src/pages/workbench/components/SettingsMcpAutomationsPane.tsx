@@ -3,6 +3,7 @@ import React, { useEffect, useState } from "react";
 import { BrandIcon } from "../../../components/ui/BrandIcon";
 import { useTranslation } from "../../../hooks/useTranslation";
 import { apiHarnessDaemon } from "../../../api/harness-daemon";
+import { apiMcpGateway } from "../../../api/mcp-gateway";
 import { apiWorkbenchSettings } from "../../../api/workbench-settings";
 import { PluginRegistryPanel } from "../../../features/plugins/PluginRegistryPanel";
 import { LearnCardReviewQueue } from "../../../features/plugins/LearnCardReviewQueue";
@@ -13,6 +14,13 @@ import { HostInstallerList } from "../../../features/mcp-gateway/HostInstallerLi
 import { useMcpGatewayController } from "../../../features/mcp-gateway/useMcpGatewayController";
 import { DEFAULT_FLOW_PROJECT_ID } from "../constants";
 import { useAutomationsHealthState, useMcpServersState } from "../hooks/useSettingsModalState";
+import {
+  isValidRemoteHttpsMcpUrl,
+  type DiscoveredExternalTool,
+  type ExternalMcpServerBinding,
+  type McpPermissionTier,
+  type VisualVerifyReceipt,
+} from "../../../lib/validations/mcp-gateway";
 
 type McpServerEntryDto = Awaited<ReturnType<typeof apiWorkbenchSettings.upsertMcpServer>>;
 
@@ -121,31 +129,363 @@ const McpCenterSummaryCard: React.FC<{
   );
 };
 
-const McpAddServerForm: React.FC<{
+const REMOTE_SCHEME_RE = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//;
+const FILE_SCHEME_RE = /^file:/i;
+const SENSITIVE_QUERY_VALUE_RE = /([?&][^=&#\s]+)=([^&#\s]+)/g;
+const SENSITIVE_FLAG_EQ_RE = /(--?(?:token|api[-_]?key|secret|password|auth|bearer|key)=)(\S+)/gi;
+const SENSITIVE_FLAG_SPACE_RE = /(--?(?:token|api[-_]?key|secret|password|auth)\s+)([^\s-]\S*)/gi;
+const BEARER_TOKEN_RE = /(Bearer\s+)\S+/gi;
+
+/** Masks inline query values, CLI secret flags, and Bearer tokens inside `commandOrUrl`. */
+export function maskCommandOrUrlTokens(raw: string): string {
+  return raw
+    .replace(SENSITIVE_QUERY_VALUE_RE, "$1=••••")
+    .replace(SENSITIVE_FLAG_EQ_RE, "$1••••")
+    .replace(SENSITIVE_FLAG_SPACE_RE, "$1••••")
+    .replace(BEARER_TOKEN_RE, "$1••••");
+}
+
+const TOOL_TIER_BADGE_STYLES: Record<McpPermissionTier, React.CSSProperties> = {
+  READ_ONLY: {
+    backgroundColor: "var(--state-success-soft)",
+    color: "var(--state-success)",
+    border: "1px solid var(--state-success)",
+  },
+  INSPECT: {
+    backgroundColor: "var(--bg-subtle)",
+    color: "var(--text-secondary)",
+    border: "1px solid var(--border-default)",
+  },
+  REVISE_PROPOSE: {
+    backgroundColor: "var(--state-warning-soft, rgba(217, 119, 6, 0.12))",
+    color: "var(--state-warning, #b45309)",
+    border: "1px solid var(--state-warning, #d97706)",
+  },
+  HUMAN_ONLY: {
+    backgroundColor: "var(--state-danger-soft)",
+    color: "var(--state-danger)",
+    border: "1px solid var(--state-danger)",
+  },
+};
+
+const AMBER_NOTICE_STYLE: React.CSSProperties = {
+  padding: "8px 10px",
+  borderRadius: "var(--radius-xs)",
+  backgroundColor: "var(--state-warning-soft, rgba(217, 119, 6, 0.10))",
+  border: "1px solid var(--state-warning, #d97706)",
+  color: "var(--state-warning, #92400e)",
+  fontSize: "10.5px",
+  lineHeight: "1.45",
+};
+
+const ELLIPSIS_TEXT_STYLE: React.CSSProperties = {
+  minWidth: 0,
+  overflow: "hidden",
+  textOverflow: "ellipsis",
+  whiteSpace: "nowrap",
+};
+
+export const VisualRuntimeUnavailableNotice: React.FC<{
+  receipt?: VisualVerifyReceipt | null;
+}> = ({ receipt }) => {
+  const { t } = useTranslation();
+  if (!receipt || receipt.status !== "VISUAL_RUNTIME_UNAVAILABLE") return null;
+  return (
+    <div
+      role="status"
+      data-testid="visual-runtime-unavailable-notice"
+      style={AMBER_NOTICE_STYLE}
+    >
+      <div style={{ fontWeight: FONT_WEIGHT_SEMIBOLD, marginBottom: "2px" }}>
+        {t("settings.visualVerifyUnavailableTitle", "Live browser verification unavailable")}
+      </div>
+      <div>
+        {t(
+          "settings.visualVerifyUnavailableBody",
+          "No local Chromium runtime was detected. Static QC audit ({{fallback}}) remains available without fabricating visual pass receipts."
+        ).replace("{{fallback}}", receipt.fallbackTool ?? "cowok_qc_audit")}
+      </div>
+    </div>
+  );
+};
+
+export const ExternalMcpServersSection: React.FC<{
+  bindings: ExternalMcpServerBinding[];
+  discoveredToolsByServer?: Record<string, DiscoveredExternalTool[]>;
+  onToggleEnabled: (serverId: string, enabled: boolean) => void;
+  onToggleAllowMutating: (serverId: string, allowMutatingTools: boolean) => void;
+  visualVerifyReceipt?: VisualVerifyReceipt | null;
+}> = ({
+  bindings,
+  discoveredToolsByServer = {},
+  onToggleEnabled,
+  onToggleAllowMutating,
+  visualVerifyReceipt,
+}) => {
+  const { t } = useTranslation();
+  const [revealedIds, setRevealedIds] = useState<Record<string, boolean>>({});
+
+  const toggleReveal = (serverId: string) => {
+    setRevealedIds((prev) => ({ ...prev, [serverId]: !prev[serverId] }));
+  };
+
+  return (
+    <section
+      data-testid="external-mcp-servers-section"
+      style={{
+        display: "flex",
+        flexDirection: "column",
+        gap: "8px",
+        padding: "12px",
+        borderRadius: "var(--radius-xs)",
+        border: "1px solid var(--border-subtle)",
+        backgroundColor: "var(--bg-surface)",
+        minWidth: 0,
+      }}
+    >
+      <div style={{ minWidth: 0 }}>
+        <div style={{ fontSize: "12px", fontWeight: FONT_WEIGHT_SEMIBOLD, color: "var(--text-primary)", marginBottom: "2px" }}>
+          {t("settings.externalMcpTitle", "External MCP Servers & Tool Policies")}
+        </div>
+        <div style={{ fontSize: "10.5px", color: "var(--text-muted)", lineHeight: "1.4" }}>
+          {t(
+            "settings.externalMcpDesc",
+            "Remote servers require HTTPS with DNS-pinned SSRF guards. Mutating tools stay disabled unless explicitly opted in."
+          )}
+        </div>
+      </div>
+
+      <VisualRuntimeUnavailableNotice receipt={visualVerifyReceipt} />
+
+      {bindings.length === 0 ? (
+        <div style={{ padding: "8px 10px", borderRadius: "var(--radius-xs)", border: "1px dashed var(--border-subtle)", fontSize: "10.5px", color: "var(--text-muted)" }}>
+          {t("settings.externalMcpEmpty", "No external MCP server bindings configured.")}
+        </div>
+      ) : (
+        bindings.map((binding) => {
+          const isRevealed = Boolean(revealedIds[binding.serverId]);
+          const shownEndpoint = isRevealed
+            ? binding.commandOrUrl
+            : maskCommandOrUrlTokens(binding.commandOrUrl);
+          const tools = discoveredToolsByServer[binding.serverId] ?? [];
+
+          return (
+            <div
+              key={binding.serverId}
+              data-testid={`external-mcp-row-${binding.serverId}`}
+              style={{
+                display: "flex",
+                flexDirection: "column",
+                gap: "8px",
+                padding: "10px",
+                borderRadius: "var(--radius-xs)",
+                border: "1px solid var(--border-subtle)",
+                backgroundColor: "var(--bg-workspace)",
+                minWidth: 0,
+              }}
+            >
+              <div
+                style={{
+                  display: "flex",
+                  flexWrap: "wrap",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: "8px",
+                  minWidth: 0,
+                }}
+              >
+                <div style={{ minWidth: 0, flex: "1 1 180px" }}>
+                  <div
+                    style={{
+                      fontSize: "11.5px",
+                      fontWeight: FONT_WEIGHT_SEMIBOLD,
+                      color: "var(--text-primary)",
+                      fontFamily: "var(--font-mono)",
+                      ...ELLIPSIS_TEXT_STYLE,
+                    }}
+                  >
+                    {binding.displayName}
+                  </div>
+                  <div
+                    data-testid={`external-mcp-endpoint-${binding.serverId}`}
+                    title={isRevealed ? binding.commandOrUrl : undefined}
+                    style={{
+                      fontSize: "10px",
+                      color: "var(--text-muted)",
+                      fontFamily: "var(--font-mono)",
+                      ...ELLIPSIS_TEXT_STYLE,
+                    }}
+                  >
+                    {binding.transport.toUpperCase()} • {shownEndpoint}
+                  </div>
+                </div>
+
+                <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
+                  <button
+                    type="button"
+                    data-testid={`external-mcp-reveal-${binding.serverId}`}
+                    onClick={() => toggleReveal(binding.serverId)}
+                    style={{
+                      height: "24px",
+                      padding: "0 8px",
+                      fontSize: "10px",
+                      fontWeight: FONT_WEIGHT_SEMIBOLD,
+                      borderRadius: "var(--radius-xs)",
+                      border: "1px solid var(--border-default)",
+                      backgroundColor: "var(--bg-subtle)",
+                      color: "var(--text-secondary)",
+                      cursor: "pointer",
+                    }}
+                  >
+                    {isRevealed
+                      ? t("settings.externalMcpHideBtn", "Hide")
+                      : t("settings.externalMcpRevealBtn", "Reveal")}
+                  </button>
+
+                  <label
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: "5px",
+                      fontSize: "10.5px",
+                      color: "var(--text-primary)",
+                      cursor: "pointer",
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      role="switch"
+                      aria-checked={binding.enabled}
+                      data-testid={`external-mcp-enabled-${binding.serverId}`}
+                      checked={binding.enabled}
+                      onChange={(e) => onToggleEnabled(binding.serverId, e.target.checked)}
+                    />
+                    <span>{t("settings.externalMcpEnabledLabel", "Enabled")}</span>
+                  </label>
+                </div>
+              </div>
+
+              <div
+                style={{
+                  display: "flex",
+                  flexWrap: "wrap",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: "6px",
+                  padding: "7px 8px",
+                  borderRadius: "var(--radius-xs)",
+                  border: "1px solid var(--state-warning, #d97706)",
+                  backgroundColor: "var(--state-warning-soft, rgba(217, 119, 6, 0.10))",
+                  color: "var(--state-warning, #92400e)",
+                }}
+              >
+                <label
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: "6px",
+                    fontSize: "10.5px",
+                    fontWeight: FONT_WEIGHT_SEMIBOLD,
+                    cursor: "pointer",
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    role="switch"
+                    aria-checked={binding.allowMutatingTools}
+                    data-testid={`external-mcp-mutating-${binding.serverId}`}
+                    checked={binding.allowMutatingTools}
+                    onChange={(e) =>
+                      onToggleAllowMutating(binding.serverId, e.target.checked)
+                    }
+                  />
+                  <span>
+                    {t("settings.externalMcpAllowMutatingLabel", "Allow mutating tools")}
+                  </span>
+                </label>
+                <span style={{ fontSize: "9.5px", lineHeight: "1.35" }}>
+                  {t(
+                    "settings.externalMcpAllowMutatingWarning",
+                    "Warning: allows external writes or state changes. Keep off unless required."
+                  )}
+                </span>
+              </div>
+
+              {tools.length > 0 && (
+                <div
+                  data-testid={`external-mcp-tools-${binding.serverId}`}
+                  style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}
+                >
+                  {tools.map((tool) => (
+                    <span
+                      key={`${binding.serverId}-${tool.name}`}
+                      data-testid={`external-mcp-tool-badge-${tool.name}`}
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: "5px",
+                        padding: "2px 6px",
+                        borderRadius: "var(--radius-pill)",
+                        fontSize: "9.5px",
+                        fontWeight: FONT_WEIGHT_SEMIBOLD,
+                        ...TOOL_TIER_BADGE_STYLES[tool.permissionTier],
+                      }}
+                    >
+                      <span>{tool.name}</span>
+                      <span style={{ opacity: 0.85 }}>{tool.permissionTier}</span>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        })
+      )}
+    </section>
+  );
+};
+
+export const McpAddServerForm: React.FC<{
   onCreated: (saved: McpServerEntryDto) => void;
   onError: (msg: string | null) => void;
 }> = ({ onCreated, onError }) => {
   const { t } = useTranslation();
   const [newName, setNewName] = useState("");
   const [newCommand, setNewCommand] = useState("");
+  const [urlError, setUrlError] = useState<string | null>(null);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanName = newName.trim();
     const cleanCmd = newCommand.trim();
     if (!cleanName || !cleanCmd) {
+      setUrlError(null);
       onError(t("settings.mcpEmptyValidation", "Vui lòng nhập đầy đủ tên và lệnh/URL MCP."));
       return;
     }
+    const isRemote = REMOTE_SCHEME_RE.test(cleanCmd) || FILE_SCHEME_RE.test(cleanCmd);
+    if (isRemote) {
+      const check = isValidRemoteHttpsMcpUrl(cleanCmd);
+      if (!check.ok) {
+        const msg = t(
+          "settings.mcpHttpsRequiredError",
+          "Remote MCP servers must use https:// without embedded credentials."
+        );
+        setUrlError(msg);
+        onError(msg);
+        return;
+      }
+    }
+    setUrlError(null);
     onError(null);
     try {
       const saved = await apiWorkbenchSettings.upsertMcpServer({
         serverSlug: toSafeServerSlug(cleanName),
         displayName: cleanName,
-        transportKind: /^https?:\/\//i.test(cleanCmd) ? "http_sse" : "stdio",
+        transportKind: isRemote ? "http_sse" : "stdio",
         commandOrUrl: cleanCmd,
         permissionTier: "read_only",
-        enabled: true,
+        enabled: false,
       });
       setNewName("");
       setNewCommand("");
@@ -157,10 +497,86 @@ const McpAddServerForm: React.FC<{
   };
 
   return (
-    <form onSubmit={handleSubmit} style={{ display: "flex", gap: "6px", marginBottom: "8px" }}>
-      <input type="text" value={newName} onChange={(e) => setNewName(e.target.value)} placeholder={t("settings.mcpNamePlaceholder", "Tên MCP (vd: custom-figma)")} className="cowok-input" style={{ flex: 1, height: "28px", padding: "0 8px", fontSize: "11px", borderRadius: "var(--radius-xs)", border: "1px solid var(--border-default)", backgroundColor: "var(--bg-workspace)", color: "var(--text-primary)" }} />
-      <input type="text" value={newCommand} onChange={(e) => setNewCommand(e.target.value)} placeholder={t("settings.mcpCmdPlaceholder", "Lệnh / URL (vd: npx -y ...)")} className="cowok-input" style={{ flex: 2, height: "28px", padding: "0 8px", fontSize: "11px", borderRadius: "var(--radius-xs)", border: "1px solid var(--border-default)", backgroundColor: "var(--bg-workspace)", color: "var(--text-primary)" }} />
-      <button type="submit" className="cowok-btn cowok-btn-primary" style={{ height: "28px", padding: "0 10px", fontSize: "10.5px", fontWeight: FONT_WEIGHT_SEMIBOLD, borderRadius: "var(--radius-xs)", cursor: "pointer" }}>{t("settings.saveBtn", "Lưu")}</button>
+    <form
+      onSubmit={handleSubmit}
+      data-testid="mcp-add-server-form"
+      style={{
+        display: "flex",
+        flexWrap: "wrap",
+        gap: "6px",
+        marginBottom: "8px",
+        minWidth: 0,
+      }}
+    >
+      <input
+        type="text"
+        value={newName}
+        onChange={(e) => setNewName(e.target.value)}
+        placeholder={t("settings.mcpNamePlaceholder", "Tên MCP (vd: custom-figma)")}
+        className="cowok-input"
+        style={{
+          flex: "1 1 120px",
+          minWidth: 0,
+          height: "28px",
+          padding: "0 8px",
+          fontSize: "11px",
+          borderRadius: "var(--radius-xs)",
+          border: "1px solid var(--border-default)",
+          backgroundColor: "var(--bg-workspace)",
+          color: "var(--text-primary)",
+        }}
+      />
+      <input
+        type="text"
+        value={newCommand}
+        onChange={(e) => {
+          setNewCommand(e.target.value);
+          if (urlError) setUrlError(null);
+        }}
+        placeholder={t("settings.mcpCmdPlaceholder", "Lệnh / URL (vd: npx -y ...)")}
+        aria-invalid={Boolean(urlError)}
+        className="cowok-input"
+        style={{
+          flex: "2 1 180px",
+          minWidth: 0,
+          height: "28px",
+          padding: "0 8px",
+          fontSize: "11px",
+          borderRadius: "var(--radius-xs)",
+          border: urlError ? "1px solid var(--state-danger)" : "1px solid var(--border-default)",
+          backgroundColor: "var(--bg-workspace)",
+          color: "var(--text-primary)",
+        }}
+      />
+      <button
+        type="submit"
+        className="cowok-btn cowok-btn-primary"
+        style={{
+          height: "28px",
+          padding: "0 10px",
+          fontSize: "10.5px",
+          fontWeight: FONT_WEIGHT_SEMIBOLD,
+          borderRadius: "var(--radius-xs)",
+          cursor: "pointer",
+          flexShrink: 0,
+        }}
+      >
+        {t("settings.saveBtn", "Lưu")}
+      </button>
+      {urlError && (
+        <div
+          role="alert"
+          data-testid="mcp-add-url-error"
+          style={{
+            flex: "1 1 100%",
+            minWidth: 0,
+            fontSize: "10px",
+            color: "var(--state-danger)",
+          }}
+        >
+          {urlError}
+        </div>
+      )}
     </form>
   );
 };
@@ -170,6 +586,7 @@ const McpServerRows: React.FC<{
   onDelete: (id: string) => void;
 }> = ({ servers, onDelete }) => {
   const { t } = useTranslation();
+  const [revealedIds, setRevealedIds] = useState<Record<string, boolean>>({});
   if (servers.length === 0) {
     return (
       <div style={{ padding: "10px 12px", borderRadius: "var(--radius-xs)", border: "1px dashed var(--border-subtle)", fontSize: "11px", color: "var(--text-muted)" }}>
@@ -179,26 +596,86 @@ const McpServerRows: React.FC<{
   }
   return (
     <>
-      {servers.map((mcp) => (
-        <div key={mcp.id} style={{ padding: "8px 10px", borderRadius: "var(--radius-xs)", border: "1px solid var(--border-subtle)", backgroundColor: "var(--bg-workspace)", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
-          <div>
-            <div style={{ fontSize: "11.5px", fontWeight: FONT_WEIGHT_SEMIBOLD, color: "var(--text-primary)", fontFamily: "var(--font-mono)" }}>{mcp.displayName}</div>
-            <div style={{ fontSize: "10px", color: "var(--text-muted)" }}>{mcp.transportKind.toUpperCase()} • {mcp.commandOrUrl}</div>
+      {servers.map((mcp) => {
+        const revealed = Boolean(revealedIds[mcp.id]);
+        const shownCmd = revealed ? mcp.commandOrUrl : maskCommandOrUrlTokens(mcp.commandOrUrl);
+        return (
+          <div
+            key={mcp.id}
+            style={{
+              padding: "8px 10px",
+              borderRadius: "var(--radius-xs)",
+              border: "1px solid var(--border-subtle)",
+              backgroundColor: "var(--bg-workspace)",
+              display: "flex",
+              flexWrap: "wrap",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: "8px",
+              minWidth: 0,
+            }}
+          >
+            <div style={{ minWidth: 0, flex: "1 1 180px" }}>
+              <div style={{ fontSize: "11.5px", fontWeight: FONT_WEIGHT_SEMIBOLD, color: "var(--text-primary)", fontFamily: "var(--font-mono)", ...ELLIPSIS_TEXT_STYLE }}>{mcp.displayName}</div>
+              <div style={{ fontSize: "10px", color: "var(--text-muted)", fontFamily: "var(--font-mono)", ...ELLIPSIS_TEXT_STYLE }}>{mcp.transportKind.toUpperCase()} • {shownCmd}</div>
+            </div>
+            <div style={{ display: "flex", alignItems: "center", gap: "6px", flexShrink: 0 }}>
+              <button
+                type="button"
+                onClick={() => setRevealedIds((prev) => ({ ...prev, [mcp.id]: !prev[mcp.id] }))}
+                style={{
+                  border: "1px solid var(--border-default)",
+                  background: "var(--bg-subtle)",
+                  color: "var(--text-secondary)",
+                  fontSize: "9.5px",
+                  fontWeight: FONT_WEIGHT_SEMIBOLD,
+                  borderRadius: "var(--radius-xs)",
+                  padding: "2px 6px",
+                  cursor: "pointer",
+                }}
+              >
+                {revealed
+                  ? t("settings.externalMcpHideBtn", "Hide")
+                  : t("settings.externalMcpRevealBtn", "Reveal")}
+              </button>
+              <span style={{ fontSize: "9.5px", fontWeight: FONT_WEIGHT_SEMIBOLD, padding: "2px 6px", borderRadius: "var(--radius-pill)", backgroundColor: "var(--state-success-soft)", color: "var(--state-success)", border: "1px solid var(--state-success)" }}>{mcp.lastHealthStatus.toUpperCase()}</span>
+              <button type="button" onClick={() => onDelete(mcp.id)} aria-label={t("common.delete", "Xóa")} style={{ border: "none", background: "transparent", color: "var(--text-muted)", fontSize: "10px", cursor: "pointer" }}>×</button>
+            </div>
           </div>
-          <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-            <span style={{ fontSize: "9.5px", fontWeight: FONT_WEIGHT_SEMIBOLD, padding: "2px 6px", borderRadius: "var(--radius-pill)", backgroundColor: "var(--state-success-soft)", color: "var(--state-success)", border: "1px solid var(--state-success)" }}>{mcp.lastHealthStatus.toUpperCase()}</span>
-            <button type="button" onClick={() => onDelete(mcp.id)} aria-label={t("common.delete", "Xóa")} style={{ border: "none", background: "transparent", color: "var(--text-muted)", fontSize: "10px", cursor: "pointer" }}>×</button>
-          </div>
-        </div>
-      ))}
+        );
+      })}
     </>
   );
 };
 
-export const McpClientRegistryList: React.FC = () => {
+export const McpClientRegistryList: React.FC<{
+  visualVerifyReceipt?: VisualVerifyReceipt | null;
+}> = ({ visualVerifyReceipt }) => {
   const { t } = useTranslation();
   const { servers, setServers, mcpError, setMcpError } = useMcpServersState();
   const [adding, setAdding] = useState(false);
+  const [fetchedVisualReceipt, setFetchedVisualReceipt] = useState<VisualVerifyReceipt | null>(null);
+
+  useEffect(() => {
+    if (visualVerifyReceipt !== undefined) return;
+    let cancelled = false;
+    apiMcpGateway
+      .getVisualVerifyStatus()
+      .then((receipt) => {
+        if (!cancelled) {
+          setFetchedVisualReceipt(receipt);
+        }
+      })
+      .catch(() => {
+        // Keep null when daemon is offline so no synthetic runtime status is fabricated.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [visualVerifyReceipt]);
+
+  const effectiveVisualReceipt =
+    visualVerifyReceipt !== undefined ? visualVerifyReceipt : fetchedVisualReceipt;
 
   const handleDeleteServer = async (id: string) => {
     setMcpError(null);
@@ -212,6 +689,59 @@ export const McpClientRegistryList: React.FC = () => {
       setMcpError(`${t("settings.mcpDaemonError", "Không thể xóa máy chủ MCP")}${detail}`);
     }
   };
+
+  const persistServerPolicy = async (
+    serverSlug: string,
+    patch: { enabled?: boolean; allowMutatingTools?: boolean }
+  ) => {
+    const target = servers.find((s) => s.serverSlug === serverSlug);
+    if (!target) return;
+    setMcpError(null);
+    const prevSnapshot = servers;
+    const nextEnabled = patch.enabled ?? target.enabled;
+    const nextAllowMutating = patch.allowMutatingTools ?? target.allowMutatingTools ?? false;
+    setServers((prev) =>
+      prev.map((s) =>
+        s.serverSlug === serverSlug
+          ? {
+              ...s,
+              enabled: nextEnabled,
+              allowMutatingTools: nextAllowMutating,
+              permissionTier: nextAllowMutating ? "revise_propose" : "read_only",
+            }
+          : s
+      )
+    );
+    try {
+      const saved = await apiWorkbenchSettings.upsertMcpServer({
+        projectId: target.projectId ?? null,
+        serverSlug: target.serverSlug,
+        displayName: target.displayName,
+        transportKind: target.transportKind,
+        commandOrUrl: target.commandOrUrl,
+        permissionTier: nextAllowMutating ? "revise_propose" : "read_only",
+        enabled: nextEnabled,
+        allowMutatingTools: nextAllowMutating,
+      });
+      setServers((prev) => prev.map((s) => (s.id === saved.id || s.serverSlug === saved.serverSlug ? saved : s)));
+    } catch (err) {
+      setServers(prevSnapshot);
+      const detail = err instanceof Error ? `: ${err.message}` : "";
+      setMcpError(`${t("settings.mcpDaemonError", "Không thể cập nhật máy chủ MCP")}${detail}`);
+    }
+  };
+
+  const externalBindings: ExternalMcpServerBinding[] = servers.map((srv) => ({
+    serverId: srv.serverSlug,
+    displayName: srv.displayName,
+    transport: srv.transportKind === "stdio" ? "stdio" : "https",
+    commandOrUrl: srv.commandOrUrl,
+    args: [],
+    envAllowlist: [],
+    enabled: srv.enabled ?? false,
+    allowMutatingTools: srv.allowMutatingTools ?? false,
+    timeoutMs: 12_000,
+  }));
 
   return (
     <div>
@@ -240,6 +770,20 @@ export const McpClientRegistryList: React.FC = () => {
       <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
         <McpServerRows servers={servers} onDelete={(id) => void handleDeleteServer(id)} />
       </div>
+      <div style={{ marginTop: "12px" }}>
+        <VisualRuntimeUnavailableNotice receipt={effectiveVisualReceipt} />
+      </div>
+      {externalBindings.length > 0 && (
+        <div style={{ marginTop: "12px" }}>
+          <ExternalMcpServersSection
+            bindings={externalBindings}
+            onToggleEnabled={(serverId, next) => void persistServerPolicy(serverId, { enabled: next })}
+            onToggleAllowMutating={(serverId, next) =>
+              void persistServerPolicy(serverId, { allowMutatingTools: next })
+            }
+          />
+        </div>
+      )}
     </div>
   );
 };

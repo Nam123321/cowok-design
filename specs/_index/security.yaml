@@ -1,0 +1,162 @@
+schema_version: '2.0'
+domain: security
+entries:
+- id: spoke:access-control-policy
+  title: Access Control Policy (MCP Tiers, 4-Gate Enforcer & Plane 2 RBAC)
+  path: specs/ops/access-control-policy.md
+  hub: SECURITY_AND_OPS.md
+  status: ACTIVE
+  task_status: completed
+  summary: Permission tiers across local workbench, MCP gateway, and Plane 2 cloud
+    control plane
+  applies_when: Adding routes, MCP tools, plugin capabilities, or admin endpoints
+  apply_to_globs:
+  - crates/**
+  - specs/ops/**
+  - src/api/**
+  - src/app/**
+  - src/assets/**
+  - src/components/**
+  - src/features/**
+  - src/hooks/**
+  - src/host/**
+  - src/i18n/**
+  - src/lib/**
+  - src/pages/**
+  - src/plugins/**
+  - src/portals/**
+  - packages/**
+  - prisma/**
+  tags:
+  - rbac
+  - pbac
+  - mcp-tiers
+  - capability-enforcer
+  token_estimate: 351
+  defines_anchors:
+  - '[@spoke:access-control-policy]'
+  references_anchors:
+  - '[@hub:SECURITY]'
+  links_to:
+  - '[@hub:SECURITY]'
+  linked_from: []
+- id: spoke:dependency-and-license-policy
+  title: Dependency, Upstream Pinning & License Firewall Policy
+  path: specs/ops/dependency-and-license-policy.md
+  hub: SECURITY_AND_OPS.md
+  status: ACTIVE
+  task_status: completed
+  summary: MIT OR Apache-2.0 workspace license, SHA-pinned MIT upstream repos, and
+    3-tier external tool governance
+  applies_when: Adding crates, npm packages, upstream skills, or REA sources
+  apply_to_globs:
+  - crates/**
+  - specs/ops/**
+  - src/api/**
+  - src/app/**
+  - src/assets/**
+  - src/components/**
+  - src/features/**
+  - src/hooks/**
+  - src/host/**
+  - src/i18n/**
+  - src/lib/**
+  - src/pages/**
+  - src/plugins/**
+  - src/portals/**
+  - packages/**
+  - prisma/**
+  tags:
+  - licenses
+  - supply-chain
+  - upstream-pinning
+  token_estimate: 352
+  defines_anchors:
+  - '[@spoke:dependency-and-license-policy]'
+  references_anchors:
+  - '[@hub:SECURITY]'
+  links_to:
+  - '[@hub:SECURITY]'
+  linked_from: []
+- id: spoke:infra-and-ports
+  title: Infrastructure, Owned Ports & Prohibited Port Isolation
+  path: specs/ops/infra-and-ports.md
+  hub: SECURITY_AND_OPS.md
+  status: ACTIVE
+  task_status: completed
+  summary: Assigned cowok infrastructure ports, strictly prohibited host ports, and
+    public release hygiene rules
+  applies_when: Binding servers, configuring Docker/Redis/FalkorDB, or writing SSRF
+    port blocklists
+  apply_to_globs:
+  - crates/**
+  - specs/ops/**
+  - src/api/**
+  - src/app/**
+  - src/assets/**
+  - src/components/**
+  - src/features/**
+  - src/hooks/**
+  - src/host/**
+  - src/i18n/**
+  - src/lib/**
+  - src/pages/**
+  - src/plugins/**
+  - src/portals/**
+  - packages/**
+  - prisma/**
+  tags:
+  - infra
+  - ports
+  - ssrf
+  - isolation
+  token_estimate: 359
+  defines_anchors:
+  - '[@spoke:infra-and-ports]'
+  references_anchors:
+  - '[@hub:SECURITY]'
+  links_to:
+  - '[@hub:SECURITY]'
+  linked_from:
+  - specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-19/STORY-19.1/story.md
+- id: spoke:privacy-and-audit-trace
+  title: Privacy, Zero-PII Telemetry & Airgap Guarantees
+  path: specs/ops/privacy-and-audit-trace.md
+  hub: SECURITY_AND_OPS.md
+  status: ACTIVE
+  task_status: completed
+  summary: Client-side Zero-PII scrubbing, k>=5 analytics suppression, COWOK_TELEMETRY=0,
+    and COWOK_AIRGAPPED=1 locks
+  applies_when: Working on telemetry, support diagnostics, analytics, or offline/airgap
+    modes
+  apply_to_globs:
+  - crates/**
+  - specs/ops/**
+  - src/api/**
+  - src/app/**
+  - src/assets/**
+  - src/components/**
+  - src/features/**
+  - src/hooks/**
+  - src/host/**
+  - src/i18n/**
+  - src/lib/**
+  - src/pages/**
+  - src/plugins/**
+  - src/portals/**
+  - packages/**
+  - prisma/**
+  tags:
+  - privacy
+  - pii
+  - telemetry
+  - airgap
+  - k-anonymity
+  token_estimate: 325
+  defines_anchors:
+  - '[@spoke:privacy-and-audit-trace]'
+  references_anchors:
+  - '[@hub:SECURITY]'
+  links_to:
+  - '[@hub:SECURITY]'
+  linked_from: []

@@ -1,0 +1,25 @@
+schema_version: '2.0'
+domain: library
+entries:
+- id: spoke:library-index
+  title: library-index
+  path: specs/library/library-index.yaml
+  hub: ARCHITECTURE.md
+  status: ACTIVE
+  task_status: completed
+  summary: Index of preserved read-only legacy I-Wish 1.0 dossiers, ADRs, epic evaluations,
+    unknowns reports, and the project constitution
+  applies_when: Looking up historical design rationale, ADRs, legacy reviews, or evaluation
+    transcripts
+  apply_to_globs:
+  - specs/library/**
+  tags:
+  - library
+  - library-index
+  token_estimate: 572
+  defines_anchors:
+  - '[@library:spoke:library-index]'
+  references_anchors: []
+  links_to:
+  - '[@hub:ARCHITECTURE.md]'
+  linked_from: []

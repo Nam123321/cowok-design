@@ -2,6 +2,7 @@
 // @implements AC-01, AC-03, AC-04, AC-06
 pub mod account;
 pub mod bot_fleet;
+pub mod bot_fleet_permissions;
 pub mod bot_fleet_stream;
 pub mod brand_assets_ingest;
 pub mod byos_quota_collector;
@@ -58,6 +59,7 @@ pub mod mcp_sqlite_backend;
 pub mod models_registry;
 pub mod multi_tool_export;
 pub mod orchestrator;
+pub mod outbound_mcp_client;
 pub mod plugins;
 pub mod plugins_cron;
 pub mod prep_lab;
@@ -76,7 +78,10 @@ pub mod ssot_registry;
 pub mod support_telemetry;
 pub mod telemetry_pii;
 pub mod visual_qc;
+pub mod visual_verify;
+pub mod web_research;
 pub mod workbench_persistence;
+pub mod workspace_files;
 
 use std::sync::Arc;
 

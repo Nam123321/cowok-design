@@ -3,7 +3,6 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
   deDeliverableCapsule,
@@ -311,6 +310,12 @@ describe("Story 17.9 Slice 17.9B: 2-Tier 4+5 Living Specs, 3-Layer Trigger Route
       ).toThrow(/Auto-collect cannot write PROMOTED/i);
 
       // Collect writes strictly to Collected Reference Library (Advisory)
+      type PromotePatternResult = {
+        ok: boolean;
+        promotedCount: number;
+        collectedCount: number;
+        entry: { status: string; appliesTo: string[] | string } | null;
+      };
       const collected = dePromotePattern(
         {
           action: "collect",
@@ -321,10 +326,11 @@ describe("Story 17.9 Slice 17.9B: 2-Tier 4+5 Living Specs, 3-Layer Trigger Route
           specExcerpt: "WebGL2 prism refraction opening stage",
         },
         { rootDir: tmpDir }
-      );
+      ) as PromotePatternResult;
       expect(collected.ok).toBe(true);
       expect(collected.promotedCount).toBe(0);
       expect(collected.collectedCount).toBe(1);
+      if (!collected.entry) throw new Error("expected collected.entry");
       expect(collected.entry.status).toBe("COLLECTED");
 
       const mdAfterCollect = fs.readFileSync(
@@ -347,9 +353,10 @@ describe("Story 17.9 Slice 17.9B: 2-Tier 4+5 Living Specs, 3-Layer Trigger Route
           scopeType: "kind",
         },
         { rootDir: tmpDir }
-      );
+      ) as PromotePatternResult;
       expect(promoted.promotedCount).toBe(1);
       expect(promoted.collectedCount).toBe(0);
+      if (!promoted.entry) throw new Error("expected promoted.entry");
       expect(promoted.entry.status).toBe("PROMOTED");
       expect(promoted.entry.appliesTo).toEqual(["website", "deck"]);
 
@@ -368,9 +375,10 @@ describe("Story 17.9 Slice 17.9B: 2-Tier 4+5 Living Specs, 3-Layer Trigger Route
       const demoted = dePromotePattern(
         { action: "demote", patternSlug: "glass-hero-prism", targetEnforcement: "reference" },
         { rootDir: tmpDir }
-      );
+      ) as PromotePatternResult;
       expect(demoted.promotedCount).toBe(0);
       expect(demoted.collectedCount).toBe(1);
+      if (!demoted.entry) throw new Error("expected demoted.entry");
       expect(demoted.entry.status).toBe("COLLECTED");
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -502,12 +510,24 @@ describe("Story 17.9 Slice 17.9B: 2-Tier 4+5 Living Specs, 3-Layer Trigger Route
 
     // 4. AGENTS.md & DESIGN.md constitutional sync
     const agentsMd = fs.readFileSync(path.join(REPO_ROOT, "AGENTS.md"), "utf8");
-    expect(agentsMd).toContain("PROJECT_CONTEXT.md");
-    expect(agentsMd).toContain("PATTERN_LIBRARY.md");
-    expect(agentsMd).toContain(".cowok-design/deliverables/<kind>/<slug>/");
-    expect(agentsMd).toContain("## 2. Skill Quarantine Fence");
-    expect(agentsMd).toContain("14. `.agent/skills/ui-ux-pro-max`");
-    expect(agentsMd).toContain("## 3. Core Engineering Invariants");
+    const constitutionParts = [agentsMd];
+    for (const rel of [
+      ".iwish/references/project-agents-constitution.md",
+      "specs/PROJECT_CONSTITUTION.md",
+    ]) {
+      const abs = path.join(REPO_ROOT, ...rel.split("/"));
+      if (fs.existsSync(abs)) {
+        expect(agentsMd).toContain(rel);
+        constitutionParts.push(fs.readFileSync(abs, "utf8"));
+      }
+    }
+    const agentsConstitution = constitutionParts.join("\n");
+    expect(agentsConstitution).toContain("PROJECT_CONTEXT.md");
+    expect(agentsConstitution).toContain("PATTERN_LIBRARY.md");
+    expect(agentsConstitution).toContain(".cowok-design/deliverables/<kind>/<slug>/");
+    expect(agentsConstitution).toContain("## 2. Skill Quarantine Fence");
+    expect(agentsConstitution).toContain("14. `.agent/skills/ui-ux-pro-max`");
+    expect(agentsConstitution).toContain("## 3. Core Engineering Invariants");
 
     const designMd = fs.readFileSync(path.join(REPO_ROOT, "DESIGN.md"), "utf8");
     expect(designMd).toContain("✦ Ấn phẩm mới ▾");
@@ -517,9 +537,7 @@ describe("Story 17.9 Slice 17.9B: 2-Tier 4+5 Living Specs, 3-Layer Trigger Route
     expect(designMd).toContain("UxPatternLockPopover");
 
     // 5. Dual-repo packaging verifier (--skip-git-tracked)
-    const pkgVerifier = await import(
-      pathToFileURL(path.join(REPO_ROOT, "scripts/verify-github-repo-packaging.mjs")).href
-    );
+    const pkgVerifier = await import("../../scripts/verify-github-repo-packaging.mjs");
     const cowokReport = pkgVerifier.verifyCowokDesignPackaging(REPO_ROOT, { skipGitTracked: true });
     expect(cowokReport.violations).toEqual([]);
     expect(cowokReport.ok).toBe(true);

@@ -1,0 +1,203 @@
+schema_version: '2.0'
+domain: data
+entries:
+- id: spoke:api-contracts
+  title: REST, BFF & Universal Open MCP API Contracts
+  path: specs/data/api-contracts.md
+  hub: DATA_AND_API.md
+  status: ACTIVE
+  task_status: completed
+  summary: Catalog of 75 Axum route modules, MCP JSON-RPC 2.0 gateway, and planned
+    EPIC-19 contracts
+  applies_when: Adding, modifying, or calling backend endpoints, Vite BFF routes,
+    or MCP tools
+  apply_to_globs:
+  - prisma/**
+  - crates/**
+  - src/api/**
+  - specs/data/**
+  - src/app/**
+  - src/assets/**
+  - src/components/**
+  - src/features/**
+  - src/hooks/**
+  - src/host/**
+  - src/i18n/**
+  - src/lib/**
+  - src/pages/**
+  - src/plugins/**
+  - src/portals/**
+  - packages/**
+  tags:
+  - api
+  - rest
+  - sse
+  - mcp
+  - routes
+  token_estimate: 1005
+  defines_anchors:
+  - '[@spoke:api-contracts]'
+  - '[@api:harness-daemon-rest]'
+  - '[@api:mcp-universal-gateway]'
+  - '[@api:epic19-web-research]'
+  - '[@api:epic19-permission-decision]'
+  - '[@api:epic19-workspace-files]'
+  - '[@api:epic19-visual-verify]'
+  references_anchors:
+  - '[@hub:DATA]'
+  - '[@hub:SECURITY]'
+  links_to:
+  - '[@hub:DATA]'
+  - '[@hub:SECURITY]'
+  linked_from:
+  - specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-19/STORY-19.1/story.md
+  - specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-19/STORY-19.2/story.md
+  - specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-19/STORY-19.3/story.md
+  - specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-19/STORY-19.4/story.md
+  - specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-19/epic.md
+- id: spoke:domain-ontology
+  title: Domain Ontology & Bounded Contexts
+  path: specs/data/domain-ontology.md
+  hub: DATA_AND_API.md
+  status: ACTIVE
+  task_status: completed
+  summary: Canonical bounded contexts linking 2-Tier Living Specs, Flow Graph, Presentation
+    CMS, Plugin Governance, AI Fleet, and Cloud Control Plane
+  applies_when: Designing new entities, schemas, or cross-crate contracts
+  apply_to_globs:
+  - prisma/**
+  - crates/**
+  - src/api/**
+  - specs/data/**
+  - src/app/**
+  - src/assets/**
+  - src/components/**
+  - src/features/**
+  - src/hooks/**
+  - src/host/**
+  - src/i18n/**
+  - src/lib/**
+  - src/pages/**
+  - src/plugins/**
+  - src/portals/**
+  - packages/**
+  tags:
+  - ontology
+  - bounded-contexts
+  - domain
+  token_estimate: 539
+  defines_anchors:
+  - '[@spoke:domain-ontology]'
+  references_anchors:
+  - '[@hub:DATA]'
+  links_to:
+  - '[@hub:DATA]'
+  linked_from: []
+- id: spoke:entities-and-ddr
+  title: Entities & DDR Ownership Matrix (124 Prisma Mirror Models / V1..V57 SQLite
+    WAL)
+  path: specs/data/entities-and-ddr.md
+  hub: DATA_AND_API.md
+  status: ACTIVE
+  task_status: completed
+  summary: Bounded-domain DDR table covering all 124 models mirrored in prisma/schema.prisma
+    across SQLite WAL V1..V57
+  applies_when: Adding or altering database tables, checking OWNS/MUTATES/READS ownership,
+    or auditing migrations
+  apply_to_globs:
+  - prisma/**
+  - crates/**
+  - src/api/**
+  - specs/data/**
+  - src/app/**
+  - src/assets/**
+  - src/components/**
+  - src/features/**
+  - src/hooks/**
+  - src/host/**
+  - src/i18n/**
+  - src/lib/**
+  - src/pages/**
+  - src/plugins/**
+  - src/portals/**
+  - packages/**
+  tags:
+  - entities
+  - ddr
+  - sqlite-wal
+  - prisma
+  token_estimate: 1194
+  defines_anchors:
+  - '[@spoke:entities-and-ddr]'
+  - '[@entity:Project]'
+  - '[@entity:DeliverableCapsule]'
+  - '[@entity:FlowNode]'
+  - '[@entity:PresentationDeck]'
+  - '[@entity:SkillPlugin]'
+  - '[@entity:EffectivePluginState]'
+  - '[@entity:SessionTurn]'
+  - '[@entity:McpToolPolicy]'
+  - '[@entity:HarnessSessionDiagnostic]'
+  - '[@entity:CloudSupportTicket]'
+  references_anchors:
+  - '[@hub:DATA]'
+  links_to:
+  - '[@hub:DATA]'
+  linked_from:
+  - specs/roadmap/epic-dependency-dag.yaml
+  - specs/epics/VS-01-rust-core-harness/EPIC-01/epic.md
+  - specs/epics/VS-02-flow-first-workbench/EPIC-04/epic.md
+  - specs/epics/VS-02-flow-first-workbench/EPIC-05/epic.md
+  - specs/epics/VS-03-presentation-cms-studio/EPIC-06/epic.md
+  - specs/epics/VS-04-plugin-ecosystem-rea-jev/EPIC-08/epic.md
+  - specs/epics/VS-04-plugin-ecosystem-rea-jev/EPIC-16/epic.md
+  - specs/epics/VS-04-plugin-ecosystem-rea-jev/EPIC-17/epic.md
+  - specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-11/epic.md
+  - specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-18/epic.md
+  - specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-19/STORY-19.1/story.md
+  - specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-19/STORY-19.2/story.md
+  - specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-19/STORY-19.3/story.md
+  - specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-19/STORY-19.4/story.md
+  - specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-19/epic.md
+  - specs/epics/VS-07-cloud-control-plane-superadmin/EPIC-14/epic.md
+- id: spoke:events-and-queues
+  title: Async Actors, Streaming Events, Leases & Schedulers
+  path: specs/data/events-and-queues.md
+  hub: DATA_AND_API.md
+  status: ACTIVE
+  task_status: completed
+  summary: Concurrency primitives, SQLite MPSC write actor, SSE streams, file leases,
+    cron sync, and telemetry outbox
+  applies_when: Working on background jobs, concurrency, cancellation, or real-time
+    updates
+  apply_to_globs:
+  - prisma/**
+  - crates/**
+  - src/api/**
+  - specs/data/**
+  - src/app/**
+  - src/assets/**
+  - src/components/**
+  - src/features/**
+  - src/hooks/**
+  - src/host/**
+  - src/i18n/**
+  - src/lib/**
+  - src/pages/**
+  - src/plugins/**
+  - src/portals/**
+  - packages/**
+  tags:
+  - events
+  - actors
+  - sse
+  - leases
+  - cron
+  token_estimate: 379
+  defines_anchors:
+  - '[@spoke:events-and-queues]'
+  references_anchors:
+  - '[@hub:DATA]'
+  links_to:
+  - '[@hub:DATA]'
+  linked_from: []

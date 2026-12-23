@@ -137,7 +137,12 @@ describe("Phation/Reanimate/Stringers MIT Absorptions", () => {
       traceFrames: linearFrames,
       actFrame: 0,
       easingSample: [0, 40, 80, 115, 130, 126, 112, 100, 100],
-    });
+    }) as {
+      passed: boolean;
+      motionAudit?: { status: string };
+      easingCheck?: { family: string };
+      issues: Array<{ ruleId: string }>;
+    };
     expect(traced.passed).toBe(false);
     expect(traced.motionAudit?.status).toBe("FAIL");
     expect(traced.easingCheck?.family).toBe("overshoot-spring");

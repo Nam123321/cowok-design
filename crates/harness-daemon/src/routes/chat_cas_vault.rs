@@ -577,6 +577,8 @@ pub async fn handle_rewind_chat_session(
     let tenant_id = caller.principal.tenant_id.clone();
 
     // Stop and reap any active BYOS/BYOK execution before mutating causal history.
+    super::bot_fleet_permissions::pending_permission_registry()
+        .cancel_session(&tenant_id, &clean_sid);
     if let Some(cancel) = state
         .active_bot_fleet_runs
         .cancel_session(&tenant_id, &clean_sid)

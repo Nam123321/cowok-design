@@ -56,6 +56,8 @@ pub struct BotFleetStreamEvent {
     pub activated_skills: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub steer_ids: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission_card: Option<serde_json::Value>,
     pub timestamp_ms: i64,
 }
 
@@ -183,7 +185,9 @@ impl ActiveBotFleetRunRegistry {
         if displaced_pgid > 0 {
             #[cfg(unix)]
             {
+                // SAFETY: `displaced_pgid > 0` is the isolated process group ID spawned with `.process_group(0)`.
                 let _ = unsafe { libc::kill(-displaced_pgid, libc::SIGTERM) };
+                // SAFETY: `displaced_pgid > 0` is the isolated process group ID spawned with `.process_group(0)`.
                 let _ = unsafe { libc::kill(-displaced_pgid, libc::SIGKILL) };
             }
         }
@@ -211,7 +215,9 @@ impl ActiveBotFleetRunRegistry {
         let killed_pgid = if pgid > 0 {
             #[cfg(unix)]
             {
+                // SAFETY: `pgid > 0` is the isolated process group ID spawned with `.process_group(0)`.
                 let _ = unsafe { libc::kill(-pgid, libc::SIGTERM) };
+                // SAFETY: `pgid > 0` is the isolated process group ID spawned with `.process_group(0)`.
                 let _ = unsafe { libc::kill(-pgid, libc::SIGKILL) };
             }
             Some(pgid)
@@ -326,6 +332,7 @@ pub fn emit_waiting_for_slot_event(
             duration_ms: Some(waited_ms),
             activated_skills: None,
             steer_ids: None,
+            permission_card: None,
             timestamp_ms: Utc::now().timestamp_millis(),
         },
     );
@@ -550,6 +557,7 @@ mod tests {
                 duration_ms: None,
                 activated_skills: Some(vec!["map-userflow".to_string()]),
                 steer_ids: None,
+                permission_card: None,
                 timestamp_ms: 1000,
             },
         );

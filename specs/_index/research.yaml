@@ -1,0 +1,31 @@
+schema_version: '2.0'
+domain: research
+entries:
+- id: spoke:deep-research-synthesis
+  title: Deep Research Synthesis (Brownfield Consolidation)
+  path: specs/research/deep-research-synthesis.md
+  hub: PRODUCT.md
+  status: ACTIVE
+  task_status: completed
+  summary: Consolidated empirical findings from 9 legacy research dossiers and live
+    Epic-18/Epic-19 diagnostics
+  applies_when: Checking architectural rationale, prior-art evidence, or ToS/security
+    boundaries
+  apply_to_globs:
+  - specs/research/**
+  tags:
+  - research
+  - prior-art
+  - rea
+  - decision-engine
+  - brownfield
+  token_estimate: 916
+  defines_anchors:
+  - '[@spoke:deep-research-synthesis]'
+  references_anchors:
+  - '[@hub:PRODUCT]'
+  - '[@hub:ARCHITECTURE]'
+  links_to:
+  - '[@hub:PRODUCT]'
+  - '[@hub:ARCHITECTURE]'
+  linked_from: []

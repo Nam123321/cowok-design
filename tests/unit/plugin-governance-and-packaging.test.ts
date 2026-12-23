@@ -4,7 +4,6 @@ import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 import { assembleDesignCraftRepo } from "../../scripts/assemble-design-craft-repo";
 import { stripRoutingV2FrontmatterKeys } from "../../scripts/verify-github-repo-packaging.mjs";
@@ -115,13 +114,16 @@ describe("Story 17.1: Verb-First Skills, 14 MCP Schemas, SuperAdmin Zero-Leak, D
     const serverSource = fs.readFileSync(serverPath, "utf8");
     expect(serverSource).not.toMatch(/additionalProperties\s*:\s*true/);
 
-    const mcpMod = await import(pathToFileURL(serverPath).href);
+    const mcpMod = await import("../../packages/design-craft/mcp/server.mjs");
     const listResp = mcpMod.handleJsonRpcRequest({
       jsonrpc: "2.0",
       id: 1,
       method: "tools/list",
       params: {},
     });
+    if (!listResp || !listResp.result) {
+      throw new Error("expected tools/list response result");
+    }
     const tools = listResp.result.tools as Array<{
       name: string;
       inputSchema: { type: string; additionalProperties: boolean; properties?: Record<string, unknown> };
@@ -172,9 +174,7 @@ describe("Story 17.1: Verb-First Skills, 14 MCP Schemas, SuperAdmin Zero-Leak, D
   });
 
   it("AC-04: verify-release-no-superadmin.mjs catches all 4 injected admin families in dist/ & binaries and passes on clean artifacts", async () => {
-    const verifierMod = await import(
-      pathToFileURL(path.join(REPO_ROOT, "scripts", "verify-release-no-superadmin.mjs")).href
-    );
+    const verifierMod = await import("../../scripts/verify-release-no-superadmin.mjs");
 
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "cowok-zero-leak-171-"));
     try {
@@ -243,9 +243,7 @@ describe("Story 17.1: Verb-First Skills, 14 MCP Schemas, SuperAdmin Zero-Leak, D
   });
 
   it("AC-06: verify-github-repo-packaging.mjs verifies cowok-design root hygiene and clean-room assembled design-craft", async () => {
-    const pkgVerifier = await import(
-      pathToFileURL(path.join(REPO_ROOT, "scripts", "verify-github-repo-packaging.mjs")).href
-    );
+    const pkgVerifier = await import("../../scripts/verify-github-repo-packaging.mjs");
 
     // 1. Verify root cowok-design public packaging files & zero /Users/... leaks
     const cowokReport = pkgVerifier.verifyCowokDesignPackaging(REPO_ROOT, {
@@ -264,6 +262,17 @@ describe("Story 17.1: Verb-First Skills, 14 MCP Schemas, SuperAdmin Zero-Leak, D
         const dst = path.join(synthRepo, rel);
         fs.mkdirSync(path.dirname(dst), { recursive: true });
         fs.copyFileSync(src, dst);
+      }
+      for (const rel of [
+        ".iwish/references/project-agents-constitution.md",
+        "specs/PROJECT_CONSTITUTION.md",
+      ]) {
+        const constitutionSrc = path.join(REPO_ROOT, ...rel.split("/"));
+        if (fs.existsSync(constitutionSrc)) {
+          const constitutionDst = path.join(synthRepo, ...rel.split("/"));
+          fs.mkdirSync(path.dirname(constitutionDst), { recursive: true });
+          fs.copyFileSync(constitutionSrc, constitutionDst);
+        }
       }
       execFileSync("git", ["init", "-q"], { cwd: synthRepo });
       execFileSync("git", ["add", "-f", ...pkgVerifier.REQUIRED_COWOK_ROOT_FILES], { cwd: synthRepo });
@@ -485,6 +494,20 @@ describe("Story 17.1: Verb-First Skills, 14 MCP Schemas, SuperAdmin Zero-Leak, D
       /\b(?:02_USERFLOW_GRAPH|02_USERFLOW_E2E|03_BRAND_AND_TOKENS|03_SCREEN_INVENTORY|03_USERFLOW_E2E|04_INFORMATION_ARCHITECTURE|04_UX_PATTERNS|05_COMPONENT_CONTRACTS|05_BRAND_TOKENS|06_INTERACTION_AND_MOTION|06_SCREENS_AND_STATES|06_FE_DATA_CONTRACT|07_DATA_AND_COPY|07_MICROCOPY_I18N|08_RESPONSIVE_AND_A11Y|08_DATA_CONTRACT_FE|09_DECISION_LOG_AND_QA)\.(?:md|ts)\b/;
 
     const agentsMd = fs.readFileSync(path.join(REPO_ROOT, "AGENTS.md"), "utf8");
+    const constitutionParts = [agentsMd];
+    const constitutionFiles: string[] = [];
+    for (const rel of [
+      ".iwish/references/project-agents-constitution.md",
+      "specs/PROJECT_CONSTITUTION.md",
+    ]) {
+      const abs = path.join(REPO_ROOT, ...rel.split("/"));
+      if (fs.existsSync(abs)) {
+        expect(agentsMd).toContain(rel);
+        constitutionFiles.push(abs);
+        constitutionParts.push(fs.readFileSync(abs, "utf8"));
+      }
+    }
+    const agentsConstitution = constitutionParts.join("\n");
     const surfaceUnknownsMd = fs.readFileSync(
       path.join(DESIGN_CRAFT_ROOT, "skills", "surface-unknowns", "SKILL.md"),
       "utf8"
@@ -494,11 +517,11 @@ describe("Story 17.1: Verb-First Skills, 14 MCP Schemas, SuperAdmin Zero-Leak, D
       "utf8"
     );
     for (const specName of canonical9) {
-      expect(agentsMd, `AGENTS.md missing ${specName}`).toContain(specName);
+      expect(agentsConstitution, `AGENTS.md missing ${specName}`).toContain(specName);
       expect(surfaceUnknownsMd, `surface-unknowns missing ${specName}`).toContain(specName);
     }
     for (const tier1Spec of ["PROJECT_CONTEXT.md", "BRAND_IDENTITY.md", "DESIGN_TOKENS.md", "PATTERN_LIBRARY.md"]) {
-      expect(agentsMd, `AGENTS.md missing Tier-1 ${tier1Spec}`).toContain(`.cowok-design/specs/${tier1Spec}`);
+      expect(agentsConstitution, `AGENTS.md missing Tier-1 ${tier1Spec}`).toContain(`.cowok-design/specs/${tier1Spec}`);
       expect(verifyHandoffMd, `verify-handoff missing Tier-1 ${tier1Spec}`).toContain(tier1Spec);
     }
     for (const tier2Spec of ["BLUEPRINT.md", "SURFACE_SPECS.md", "DATA_CONTRACT.md", "CRAFT_AND_INTERACTION.md", "QA_AND_BINDING.md"]) {
@@ -507,6 +530,7 @@ describe("Story 17.1: Verb-First Skills, 14 MCP Schemas, SuperAdmin Zero-Leak, D
 
     const syncedFiles = [
       path.join(REPO_ROOT, "AGENTS.md"),
+      ...constitutionFiles,
       path.join(DESIGN_CRAFT_ROOT, "flows", "cognitive-progressive.yaml"),
       path.join(DESIGN_CRAFT_ROOT, "skills", "surface-unknowns", "SKILL.md"),
       path.join(DESIGN_CRAFT_ROOT, "skills", "map-userflow", "SKILL.md"),

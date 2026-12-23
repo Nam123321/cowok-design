@@ -648,9 +648,219 @@ pub fn router() -> Router<DaemonAppState> {
         .route("/api/v1/rea/search", get(handle_rea_search))
         .route("/api/v1/rea/catalog", get(handle_rea_catalog))
         .route("/api/v1/rea/export-proof", post(handle_rea_export_proof))
+        .route(
+            "/api/v1/rea/sandbox-execute",
+            post(handle_rea_sandbox_execute),
+        )
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReaSandboxExecuteRequest {
+    pub tier: bot_fleet::sandbox_runtime::SandboxCapabilityTier,
+    pub command: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+    #[serde(default)]
+    pub workspace_ro_path: Option<String>,
+    #[serde(default)]
+    pub timeout_ms: Option<u64>,
+    #[serde(default)]
+    pub memory_limit_mb: Option<u64>,
+    #[serde(default)]
+    pub pids_limit: Option<u32>,
+    #[serde(default)]
+    pub allow_network: bool,
+    #[serde(default)]
+    pub env_allowlist: Vec<(String, String)>,
+    #[serde(default)]
+    pub host_cli_env_allowlist: Vec<(String, String)>,
+    #[serde(default)]
+    pub human_approval_grant: Option<bot_fleet::sandbox_runtime::R3HumanApprovalGrant>,
+    #[serde(default)]
+    pub oci_image: Option<String>,
+}
+
+/// Converts a `bot_fleet::sandbox_runtime::ReaExecutionReceipt` into the unified `rea_bridge` type.
+pub fn to_rea_bridge_receipt(
+    src: &bot_fleet::sandbox_runtime::ReaExecutionReceipt,
+) -> rea_bridge::ReaExecutionReceipt {
+    let tier = match src.tier {
+        bot_fleet::sandbox_runtime::SandboxCapabilityTier::R1ReadOnlyStatic => {
+            rea_bridge::ReaExecutionTier::R1ReadOnlyStatic
+        }
+        bot_fleet::sandbox_runtime::SandboxCapabilityTier::R2StatefulSandboxed => {
+            rea_bridge::ReaExecutionTier::R2StatefulSandboxed
+        }
+        bot_fleet::sandbox_runtime::SandboxCapabilityTier::R3ActiveInstrumentation => {
+            rea_bridge::ReaExecutionTier::R3ActiveInstrumentation
+        }
+    };
+    let backend = match src.backend {
+        bot_fleet::sandbox_runtime::SandboxBackendKind::Seatbelt => {
+            rea_bridge::ReaSandboxBackend::Seatbelt
+        }
+        bot_fleet::sandbox_runtime::SandboxBackendKind::Bwrap => {
+            rea_bridge::ReaSandboxBackend::Bwrap
+        }
+        bot_fleet::sandbox_runtime::SandboxBackendKind::OciDocker => {
+            rea_bridge::ReaSandboxBackend::OciDocker
+        }
+        bot_fleet::sandbox_runtime::SandboxBackendKind::OciPodman => {
+            rea_bridge::ReaSandboxBackend::OciPodman
+        }
+        bot_fleet::sandbox_runtime::SandboxBackendKind::Unavailable => {
+            rea_bridge::ReaSandboxBackend::Unavailable
+        }
+    };
+    rea_bridge::ReaExecutionReceipt {
+        tier,
+        backend,
+        command: src.command.clone(),
+        exit_code: src.exit_code,
+        timed_out: src.timed_out,
+        duration_ms: src.duration_ms,
+        scratch_cleaned: src.scratch_cleaned,
+        human_approved: src.human_approved,
+    }
+}
+
+fn derive_r3_approval_secret(state: &DaemonAppState) -> Vec<u8> {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(b"cowok-r3-approval-key:v1:");
+    hasher.update(state.auth.daemon_nonce.as_bytes());
+    hasher.finalize().to_vec()
+}
+
+pub async fn handle_rea_sandbox_execute(
+    State(state): State<DaemonAppState>,
+    headers: HeaderMap,
+    flow_principal: Option<Extension<FlowPrincipal>>,
+    legacy_ingress: Option<Extension<VerifiedLegacyIngress>>,
+    actor_ctx: Option<Extension<VerifiedActorContext>>,
+    body: Bytes,
+) -> Response {
+    let request_id = extract_request_id(&headers);
+    let is_human_session = actor_ctx
+        .as_ref()
+        .is_some_and(|Extension(ctx)| ctx.kind == HttpActorKind::HumanWorkbenchSession);
+    let principal =
+        match extract_principal_strict(&headers, flow_principal, legacy_ingress, &request_id) {
+            Ok(p) => p,
+            Err(resp) => return resp,
+        };
+    if let Err(resp) = require_editor_role(&principal) {
+        return resp;
+    }
+    if let Err(resp) =
+        check_rea_upstream_full_4gate(&state, &principal, is_human_session, &request_id)
+    {
+        return resp;
+    }
+    if body.len() > MAX_REA_EXPORT_BODY_BYTES {
+        return err_resp(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "PAYLOAD_TOO_LARGE",
+            "Sandbox execute payload exceeds 32 KiB limit",
+            Some("body"),
+            None,
+            request_id,
+        );
+    }
+    let req: ReaSandboxExecuteRequest = match serde_json::from_slice(&body) {
+        Ok(parsed) => parsed,
+        Err(err) => {
+            return err_resp(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "INVALID_REQUEST",
+                format!("Invalid sandbox execute request: {err}"),
+                Some("body"),
+                None,
+                request_id,
+            );
+        }
+    };
+    let profile = bot_fleet::sandbox_runtime::SandboxRuntimeProfile {
+        tier: req.tier,
+        workspace_ro_path: req.workspace_ro_path.map(std::path::PathBuf::from),
+        timeout_ms: req.timeout_ms.unwrap_or(0),
+        memory_limit_mb: req.memory_limit_mb.unwrap_or(0),
+        pids_limit: req.pids_limit.unwrap_or(0),
+        allow_network: req.allow_network,
+        human_approval_token: None,
+        human_approval_grant: req.human_approval_grant,
+        env_allowlist: req.env_allowlist,
+        host_cli_env_allowlist: req.host_cli_env_allowlist,
+    };
+    let runner = bot_fleet::sandbox_runtime::SandboxRuntimeRunner::new()
+        .with_r3_approval_secret(derive_r3_approval_secret(&state));
+    match runner
+        .execute(&profile, &req.command, &req.args, req.oci_image.as_deref())
+        .await
+    {
+        Ok(raw_receipt) => {
+            let receipt = to_rea_bridge_receipt(&raw_receipt);
+            ok_resp(
+                serde_json::json!({
+                    "receipt": receipt,
+                    "stdout": raw_receipt.stdout,
+                    "stderr": raw_receipt.stderr,
+                }),
+                request_id,
+            )
+        }
+        Err(err) => {
+            let status = match &err {
+                bot_fleet::sandbox_runtime::SandboxRuntimeError::HumanApprovalRequired
+                | bot_fleet::sandbox_runtime::SandboxRuntimeError::NetworkForbiddenForTier => {
+                    StatusCode::FORBIDDEN
+                }
+                bot_fleet::sandbox_runtime::SandboxRuntimeError::RuntimeUnavailable { .. } => {
+                    StatusCode::SERVICE_UNAVAILABLE
+                }
+                bot_fleet::sandbox_runtime::SandboxRuntimeError::InvalidCommand(_) => {
+                    StatusCode::UNPROCESSABLE_ENTITY
+                }
+                bot_fleet::sandbox_runtime::SandboxRuntimeError::IoError(_) => {
+                    StatusCode::INTERNAL_SERVER_ERROR
+                }
+            };
+            err_resp(status, err.code(), err.to_string(), None, None, request_id)
+        }
+    }
 }
 
 /// Alias matching `build_de_runtime_router()` / `build_bot_fleet_router()` naming convention.
 pub fn build_rea_bridge_router() -> Router<DaemonAppState> {
     router()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn converts_sandbox_receipt_to_unified_rea_bridge_receipt() {
+        let src = bot_fleet::sandbox_runtime::ReaExecutionReceipt {
+            tier: bot_fleet::sandbox_runtime::SandboxCapabilityTier::R2StatefulSandboxed,
+            backend: bot_fleet::sandbox_runtime::SandboxBackendKind::Seatbelt,
+            command: "/bin/echo".to_string(),
+            exit_code: Some(0),
+            timed_out: false,
+            stdout: "ok".to_string(),
+            stderr: String::new(),
+            duration_ms: 12,
+            scratch_cleaned: true,
+            human_approved: false,
+        };
+        let converted = to_rea_bridge_receipt(&src);
+        assert_eq!(
+            converted.tier,
+            rea_bridge::ReaExecutionTier::R2StatefulSandboxed
+        );
+        assert_eq!(converted.backend, rea_bridge::ReaSandboxBackend::Seatbelt);
+        assert_eq!(converted.exit_code, Some(0));
+        assert!(converted.scratch_cleaned);
+    }
 }

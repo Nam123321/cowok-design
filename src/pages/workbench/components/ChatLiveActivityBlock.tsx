@@ -4,6 +4,7 @@ import { BrandIcon } from "../../../components/ui/BrandIcon";
 import { ChatMessageProse } from "../../../components/workbench/ChatMessageProse";
 import { useFormatter } from "../../../hooks/useFormatter";
 import { useTranslation } from "../../../hooks/useTranslation";
+import type { JitPermissionCard } from "../../../lib/validations/bot-fleet";
 
 export interface LiveTraceStep {
   id: string;
@@ -20,6 +21,7 @@ export interface LiveStreamState {
   activatedSkills: string[];
   steps: LiveTraceStep[];
   streamingText: string;
+  pendingPermissionCard?: JitPermissionCard | null;
 }
 
 const MS_PER_SECOND = 1000;

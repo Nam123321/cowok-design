@@ -10,8 +10,8 @@ use url::Url;
 
 /// Prohibited infrastructure ports that must never be reached by SSRF or reference fetches.
 pub const PROHIBITED_PORTS: &[u16] = &[
-    3689, 5000, 6333, 6334, 6379, 6380, 6381, 6382, 6383, 6390, 7000, 11434, 54321, 54322, 54323,
-    54324,
+    3689, 5000, 6333, 6334, 6379, 6380, 6381, 6382, 6383, 6390, 7000, 8080, 8788, 11434, 21184,
+    37226, 47921, 54321, 54322, 54323, 54324,
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -679,5 +679,43 @@ fn sanitize_json_inner(
             serde_json::Value::Object(out)
         }
         other => other.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prohibited_ports_contains_all_21_canonical_sorted_ports() {
+        let expected: &[u16] = &[
+            3689, 5000, 6333, 6334, 6379, 6380, 6381, 6382, 6383, 6390, 7000, 8080, 8788, 11434,
+            21184, 37226, 47921, 54321, 54322, 54323, 54324,
+        ];
+        assert_eq!(PROHIBITED_PORTS.len(), 21);
+        assert_eq!(PROHIBITED_PORTS, expected);
+        assert!(PROHIBITED_PORTS.windows(2).all(|w| w[0] < w[1]));
+
+        for &port in PROHIBITED_PORTS {
+            assert!(
+                is_prohibited_port(port),
+                "Expected port {port} to be prohibited"
+            );
+            let url = format!("https://example.com:{port}/resource");
+            assert_eq!(
+                validate_public_url_ssrf(&url),
+                Err(FirewallError::ProhibitedPort { port }),
+                "Expected validate_public_url_ssrf to reject port {port}"
+            );
+            let sock = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(93, 184, 216, 34)), port);
+            assert_eq!(
+                validate_socket_addr_ssrf(sock),
+                Err(FirewallError::ProhibitedPort { port }),
+                "Expected validate_socket_addr_ssrf to reject port {port}"
+            );
+        }
+
+        assert!(!is_prohibited_port(443));
+        assert!(!is_prohibited_port(80));
     }
 }

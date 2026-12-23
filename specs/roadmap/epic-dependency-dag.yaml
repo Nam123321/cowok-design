@@ -1,0 +1,715 @@
+schema_version: '2.0'
+id: spoke:epic-dependency-dag
+hub: ROADMAP.md
+status: ACTIVE
+summary: 7 Value Streams, 19 Epics (EPIC-01..EPIC-18 completed baseline + EPIC-19
+  active draft), 100% FR-01..FR-56 coverage, zero DAG cycles
+applies_when: Sequencing epics, checking Tarjan/Kahn acyclicity, running iwish impact,
+  or preparing EPIC-19 sprints
+value_streams:
+- id: VS-01
+  slug: VS-01-rust-core-harness
+  title: Rust Core Harness, Living Spec Registry & Project Constraint Engine
+  portal_ids:
+  - app
+- id: VS-02
+  slug: VS-02-flow-first-workbench
+  title: Flow-First Executable Design Workbench & SDI Engine
+  portal_ids:
+  - app
+- id: VS-03
+  slug: VS-03-presentation-cms-studio
+  title: HTML-Native 16:9 Presentation & Dual-Pane CMS Studio
+  portal_ids:
+  - app
+- id: VS-04
+  slug: VS-04-plugin-ecosystem-rea-jev
+  title: agentskills.io Plugin Ecosystem, Design-Only REA Forge & Decision Cascade
+  portal_ids:
+  - app
+- id: VS-05
+  slug: VS-05-opc-fleet-mcp-distribution
+  title: cowok & advisor OPC Execution Fleet, Universal MCP, Continuity Spine & Runtime
+    Sandbox
+  portal_ids:
+  - app
+- id: VS-06
+  slug: VS-06-release-certification
+  title: Release Certification & Anti-Goodhart Evaluation
+  portal_ids:
+  - app
+- id: VS-07
+  slug: VS-07-cloud-control-plane-superadmin
+  title: Cloud Control Plane, Non-Tech Support Desk & SuperAdmin Portal
+  portal_ids:
+  - superadmin
+  - app
+epics:
+- id: EPIC-01
+  value_stream: VS-01
+  title: Cargo Workspace, Domain Contracts (ts-rs) & SQLite WAL Registry
+  status: completed
+  horizon: baseline_completed
+  track: Track 1
+  wave: 0
+  fr_refs:
+  - FR-01
+  - FR-11
+  - FR-12
+  provides:
+  - domain-contracts
+  - sqlite-wal-registry
+  - harness-daemon-core
+  consumes: []
+  owns_entities:
+  - Project
+  - ProjectSpec
+  - SpecRevision
+  mutates_entities: []
+  spec_path: specs/epics/VS-01-rust-core-harness/EPIC-01/epic.md
+  depends_on: []
+  db_write_set:
+  - '[@entity:ProjectSpec]'
+  - '[@entity:Project]'
+  - '[@entity:SpecRevision]'
+- id: EPIC-02
+  value_stream: VS-01
+  title: JIT Prompt Assembler, KV-Cache Compiler, Hidden SSOT & Craft Skills
+  status: completed
+  horizon: baseline_completed
+  track: Track 1
+  wave: 0
+  fr_refs:
+  - FR-14
+  - FR-32
+  provides:
+  - context-compiler
+  - hidden-ssot-appshell-lock
+  - cache-preserving-skill-router
+  consumes:
+  - EPIC-01
+  - '[@epic:EPIC-01]'
+  owns_entities:
+  - ComponentPattern
+  - AppShellLock
+  - ContextAssemblyTelemetry
+  mutates_entities: []
+  spec_path: specs/epics/VS-01-rust-core-harness/EPIC-02/epic.md
+  depends_on:
+  - EPIC-01
+  db_write_set:
+  - '[@entity:AppShellLock]'
+  - '[@entity:ComponentPattern]'
+  - '[@entity:ContextAssemblyTelemetry]'
+- id: EPIC-03
+  value_stream: VS-01
+  title: Project-Scoped Configurable Constraint Engine & <1ms data-ff-id Patcher
+  status: completed
+  horizon: baseline_completed
+  track: Track 1
+  wave: 0
+  fr_refs:
+  - FR-10
+  - FR-13
+  provides:
+  - constraint-engine
+  - ff-id-ast-patcher
+  consumes:
+  - EPIC-01
+  - '[@epic:EPIC-01]'
+  owns_entities:
+  - ConstraintProfile
+  - ConstraintRule
+  - GateReport
+  mutates_entities: []
+  spec_path: specs/epics/VS-01-rust-core-harness/EPIC-03/epic.md
+  depends_on:
+  - EPIC-01
+  db_write_set:
+  - '[@entity:ConstraintProfile]'
+  - '[@entity:ConstraintRule]'
+  - '[@entity:GateReport]'
+- id: EPIC-04
+  value_stream: VS-02
+  title: Flow-First 2D SVG Bezier DAG Studio, Security Kernel, Onboarding Doctor &
+    Chat CAS
+  status: completed
+  horizon: baseline_completed
+  track: Track 2
+  wave: 0
+  fr_refs:
+  - FR-01
+  - FR-02
+  - FR-03
+  - FR-06
+  - FR-31
+  provides:
+  - dag-canvas-2d
+  - dual-ingress-auth
+  - chat-cas-vault
+  consumes:
+  - EPIC-01
+  - EPIC-03
+  - '[@epic:EPIC-01]'
+  - '[@epic:EPIC-03]'
+  owns_entities:
+  - FlowGraph
+  - FlowNode
+  - FlowTransition
+  - CasBlob
+  - CasAttachment
+  mutates_entities: []
+  spec_path: specs/epics/VS-02-flow-first-workbench/EPIC-04/epic.md
+  depends_on:
+  - EPIC-01
+  - EPIC-03
+  db_write_set:
+  - '[@entity:CasAttachment]'
+  - '[@entity:CasBlob]'
+  - '[@entity:FlowGraph]'
+  - '[@entity:FlowNode]'
+  - '[@entity:FlowTransition]'
+- id: EPIC-05
+  value_stream: VS-02
+  title: Option 5 Storyboard, Live HTML, ChangeProposals, Sketch-to-Polish & Brand
+    Studio
+  status: completed
+  horizon: baseline_completed
+  track: Track 2
+  wave: 0
+  fr_refs:
+  - FR-02
+  - FR-03
+  - FR-04
+  - FR-05
+  - FR-06
+  - FR-07
+  - FR-08
+  - FR-09
+  - FR-33
+  provides:
+  - sdi-engine
+  - change-proposals
+  - sketch-polish
+  - brand-studio
+  consumes:
+  - EPIC-04
+  - '[@epic:EPIC-04]'
+  owns_entities:
+  - Storyboard
+  - SdiIntent
+  - ChangeProposal
+  - VersionSnapshot
+  - GithubPullRequest
+  mutates_entities:
+  - FlowNode
+  spec_path: specs/epics/VS-02-flow-first-workbench/EPIC-05/epic.md
+  depends_on:
+  - EPIC-04
+  db_write_set:
+  - '[@entity:ChangeProposal]'
+  - '[@entity:FlowNode]'
+  - '[@entity:GithubPullRequest]'
+  - '[@entity:SdiIntent]'
+  - '[@entity:Storyboard]'
+  - '[@entity:VersionSnapshot]'
+- id: EPIC-06
+  value_stream: VS-03
+  title: Dual-Pane 16:9 HTML Presentation & Non-Tech CMS Workbench
+  status: completed
+  horizon: baseline_completed
+  track: Track 3
+  wave: 0
+  fr_refs:
+  - FR-15
+  - FR-16
+  - FR-17
+  - FR-34
+  provides:
+  - presentation-cms
+  - csp-b-2d-charts
+  - presenter-mode
+  consumes:
+  - EPIC-01
+  - EPIC-03
+  - '[@epic:EPIC-01]'
+  - '[@epic:EPIC-03]'
+  owns_entities:
+  - PresentationDeck
+  - DeckSlide
+  - WordingSlot
+  - DashboardChartDraft
+  mutates_entities: []
+  spec_path: specs/epics/VS-03-presentation-cms-studio/EPIC-06/epic.md
+  depends_on:
+  - EPIC-01
+  - EPIC-03
+  db_write_set:
+  - '[@entity:DashboardChartDraft]'
+  - '[@entity:DeckSlide]'
+  - '[@entity:PresentationDeck]'
+  - '[@entity:WordingSlot]'
+- id: EPIC-07
+  value_stream: VS-03
+  title: Pooled 1-Chromium CDP Visual QC & Split Share vs Developer Handoff Exporter
+  status: completed
+  horizon: baseline_completed
+  track: Track 3
+  wave: 0
+  fr_refs:
+  - FR-18
+  provides:
+  - pooled-cdp-qc
+  - split-export-engine
+  - native-ooxml-pptx
+  consumes:
+  - EPIC-06
+  - '[@epic:EPIC-06]'
+  owns_entities:
+  - QcGateRun
+  - ExportBundleRun
+  mutates_entities: []
+  spec_path: specs/epics/VS-03-presentation-cms-studio/EPIC-07/epic.md
+  depends_on:
+  - EPIC-06
+  db_write_set:
+  - '[@entity:ExportBundleRun]'
+  - '[@entity:QcGateRun]'
+- id: EPIC-08
+  value_stream: VS-04
+  title: agentskills.io Repackager, Split DE+DR Runtime, design-craft & Zero-Hardcode
+    Spine
+  status: completed
+  horizon: baseline_completed
+  track: Track 4
+  wave: 0
+  fr_refs:
+  - FR-19
+  - FR-20
+  - FR-21
+  - FR-35
+  - FR-39
+  provides:
+  - plugin-host
+  - unified-skill-catalog
+  - de-dr-runtime
+  - design-craft-package
+  consumes:
+  - EPIC-01
+  - EPIC-02
+  - '[@epic:EPIC-01]'
+  - '[@epic:EPIC-02]'
+  owns_entities:
+  - SkillPlugin
+  - KnowledgeCard
+  - PluginCronSchedule
+  - UserSkillRegistry
+  mutates_entities: []
+  spec_path: specs/epics/VS-04-plugin-ecosystem-rea-jev/EPIC-08/epic.md
+  depends_on:
+  - EPIC-01
+  - EPIC-02
+  db_write_set:
+  - '[@entity:KnowledgeCard]'
+  - '[@entity:PluginCronSchedule]'
+  - '[@entity:SkillPlugin]'
+  - '[@entity:UserSkillRegistry]'
+- id: EPIC-09
+  value_stream: VS-04
+  title: Two-Store /rea DNA Forge & 5-Stage Rust DecisionCascadeClient
+  status: completed
+  horizon: baseline_completed
+  track: Track 4
+  wave: 0
+  fr_refs:
+  - FR-22
+  - FR-23
+  provides:
+  - cowok:rea-firewall-ssrf
+  - decision-cascade-client
+  consumes:
+  - EPIC-08
+  - '[@epic:EPIC-08]'
+  owns_entities:
+  - DecisionAuditLog
+  - DecisionEnginePref
+  mutates_entities: []
+  spec_path: specs/epics/VS-04-plugin-ecosystem-rea-jev/EPIC-09/epic.md
+  depends_on:
+  - EPIC-08
+  db_write_set:
+  - '[@entity:DecisionAuditLog]'
+  - '[@entity:DecisionEnginePref]'
+- id: EPIC-10
+  value_stream: VS-05
+  title: cowok Master Orchestrator, File Leases, Builder!=Scorer & CMP-07 Tournament
+  status: completed
+  horizon: baseline_completed
+  track: Track 5
+  wave: 0
+  fr_refs:
+  - FR-24
+  - FR-25
+  - FR-26
+  - FR-27
+  - FR-39
+  provides:
+  - cowok-orchestrator
+  - advisor-meta-agent
+  - cmp-07-tournament
+  consumes:
+  - EPIC-08
+  - EPIC-09
+  - '[@epic:EPIC-08]'
+  - '[@epic:EPIC-09]'
+  owns_entities:
+  - WorkerFileLease
+  - FleetJuryVerdict
+  - TournamentRun
+  - TournamentVariant
+  mutates_entities: []
+  spec_path: specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-10/epic.md
+  depends_on:
+  - EPIC-08
+  - EPIC-09
+  db_write_set:
+  - '[@entity:FleetJuryVerdict]'
+  - '[@entity:TournamentRun]'
+  - '[@entity:TournamentVariant]'
+  - '[@entity:WorkerFileLease]'
+- id: EPIC-11
+  value_stream: VS-05
+  title: POSIX BYOS/BYOK Runner (0600 FD + -PGID) & Universal Open MCP Gateway
+  status: completed
+  horizon: baseline_completed
+  track: Track 5
+  wave: 0
+  fr_refs:
+  - FR-28
+  - FR-29
+  provides:
+  - cowok:byok-dns-pinned-ssrf
+  - universal-open-mcp-gateway
+  - posix-byos-sandbox
+  consumes:
+  - EPIC-10
+  - '[@epic:EPIC-10]'
+  owns_entities:
+  - McpServer
+  - McpToolPolicy
+  - McpExternalActivityLog
+  - ByosAccount
+  mutates_entities: []
+  spec_path: specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-11/epic.md
+  depends_on:
+  - EPIC-10
+  db_write_set:
+  - '[@entity:ByosAccount]'
+  - '[@entity:McpExternalActivityLog]'
+  - '[@entity:McpServer]'
+  - '[@entity:McpToolPolicy]'
+- id: EPIC-12
+  value_stream: VS-05
+  title: 4-Channel Packaging, Standalone /api/* Parity & OCI Distribution
+  status: completed
+  horizon: baseline_completed
+  track: Track 5
+  wave: 0
+  fr_refs:
+  - FR-30
+  provides:
+  - 4-channel-packaging
+  consumes:
+  - EPIC-07
+  - EPIC-11
+  - '[@epic:EPIC-07]'
+  - '[@epic:EPIC-11]'
+  owns_entities: []
+  mutates_entities: []
+  spec_path: specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-12/epic.md
+  depends_on:
+  - EPIC-07
+  - EPIC-11
+  db_write_set: []
+- id: EPIC-13
+  value_stream: VS-06
+  title: Sealed Anti-Goodhart Benchmark Runner & 25-Case /simulate-user Suite
+  status: completed
+  horizon: baseline_completed
+  track: Track 3
+  wave: 0
+  fr_refs:
+  - FR-36
+  - FR-39
+  provides:
+  - sealed-eval-runner
+  - simulate-user-25-suite
+  consumes:
+  - EPIC-07
+  - EPIC-10
+  - '[@epic:EPIC-07]'
+  - '[@epic:EPIC-10]'
+  owns_entities:
+  - EvalBenchmarkRun
+  mutates_entities: []
+  spec_path: specs/epics/VS-06-release-certification/EPIC-13/epic.md
+  depends_on:
+  - EPIC-07
+  - EPIC-10
+  db_write_set:
+  - '[@entity:EvalBenchmarkRun]'
+- id: EPIC-14
+  value_stream: VS-07
+  title: Cloud Control Plane, Non-Tech Support Desk & SuperAdmin Portal
+  status: completed
+  horizon: baseline_completed
+  track: Track 2
+  wave: 0
+  fr_refs:
+  - FR-37
+  - FR-38
+  provides:
+  - superadmin-portal
+  - telemetry-outbox
+  - ed25519-canary-ops
+  consumes:
+  - EPIC-11
+  - EPIC-12
+  - '[@epic:EPIC-11]'
+  - '[@epic:EPIC-12]'
+  owns_entities:
+  - CloudSupportTicket
+  - CloudFeatureCluster
+  - CloudTelemetryEvent
+  - CloudReleaseRollout
+  - TelemetryOutbox
+  - LocalSupportTicket
+  mutates_entities: []
+  spec_path: specs/epics/VS-07-cloud-control-plane-superadmin/EPIC-14/epic.md
+  depends_on:
+  - EPIC-11
+  - EPIC-12
+  db_write_set:
+  - '[@entity:CloudFeatureCluster]'
+  - '[@entity:CloudReleaseRollout]'
+  - '[@entity:CloudSupportTicket]'
+  - '[@entity:CloudTelemetryEvent]'
+  - '[@entity:LocalSupportTicket]'
+  - '[@entity:TelemetryOutbox]'
+- id: EPIC-15
+  value_stream: VS-04
+  title: Creative Medium JIT Packs, GenUI Tournament Proof & Multi-Tool Export
+  status: completed
+  horizon: baseline_completed
+  track: Track 4
+  wave: 0
+  fr_refs:
+  - FR-40
+  - FR-41
+  - FR-42
+  provides:
+  - genui-proof-blocks
+  - figma-canva-export
+  - creative-medium-jit-packs
+  consumes:
+  - EPIC-07
+  - EPIC-08
+  - '[@epic:EPIC-07]'
+  - '[@epic:EPIC-08]'
+  owns_entities:
+  - CanvaImportJob
+  mutates_entities:
+  - ExportBundleRun
+  spec_path: specs/epics/VS-04-plugin-ecosystem-rea-jev/EPIC-15/epic.md
+  depends_on:
+  - EPIC-07
+  - EPIC-08
+  db_write_set:
+  - '[@entity:CanvaImportJob]'
+  - '[@entity:ExportBundleRun]'
+- id: EPIC-16
+  value_stream: VS-04
+  title: Model-Agnostic Creative Plugins, Unified BYOS/Decision Setup & Active /learn
+  status: completed
+  horizon: baseline_completed
+  track: Track 4
+  wave: 0
+  fr_refs:
+  - FR-43
+  - FR-44
+  - FR-45
+  - FR-46
+  provides:
+  - unified-provider-settings
+  - active-learn-loop
+  - 3-tier-tool-registry
+  consumes:
+  - EPIC-08
+  - EPIC-09
+  - EPIC-11
+  - '[@epic:EPIC-08]'
+  - '[@epic:EPIC-09]'
+  - '[@epic:EPIC-11]'
+  owns_entities:
+  - HarnessPluginUsageEvent
+  - HarnessSessionDiagnostic
+  - CloudActivityRollup
+  mutates_entities:
+  - DecisionEnginePref
+  - ByosAccount
+  spec_path: specs/epics/VS-04-plugin-ecosystem-rea-jev/EPIC-16/epic.md
+  depends_on:
+  - EPIC-08
+  - EPIC-09
+  - EPIC-11
+  db_write_set:
+  - '[@entity:ByosAccount]'
+  - '[@entity:CloudActivityRollup]'
+  - '[@entity:DecisionEnginePref]'
+  - '[@entity:HarnessPluginUsageEvent]'
+  - '[@entity:HarnessSessionDiagnostic]'
+- id: EPIC-17
+  value_stream: VS-04
+  title: Verb-First JIT Plugin Governance, Unified Edit Plane (Multi-FX) & Dynamic
+    QC
+  status: completed
+  horizon: baseline_completed
+  track: Track 4
+  wave: 0
+  fr_refs:
+  - FR-11
+  - FR-49
+  - FR-50
+  - FR-51
+  provides:
+  - cowok:4-gate-capability-enforcer
+  - two-tier-living-spec
+  - unified-2tab-edit-plane
+  - dynamic-qc-r31-r54
+  consumes:
+  - EPIC-08
+  - EPIC-16
+  - '[@epic:EPIC-08]'
+  - '[@epic:EPIC-16]'
+  owns_entities:
+  - EffectivePluginState
+  - DeliverableCapsule
+  - DeliverableSpecDocument
+  - CompiledSpecConstraint
+  - DesignExceptionWaiver
+  - SceneChoreographyTimeline
+  - PrepLabAsset
+  mutates_entities: []
+  spec_path: specs/epics/VS-04-plugin-ecosystem-rea-jev/EPIC-17/epic.md
+  depends_on:
+  - EPIC-08
+  - EPIC-16
+  db_write_set:
+  - '[@entity:CompiledSpecConstraint]'
+  - '[@entity:DeliverableCapsule]'
+  - '[@entity:DeliverableSpecDocument]'
+  - '[@entity:DesignExceptionWaiver]'
+  - '[@entity:EffectivePluginState]'
+  - '[@entity:PrepLabAsset]'
+  - '[@entity:SceneChoreographyTimeline]'
+- id: EPIC-18
+  value_stream: VS-05
+  title: Multi-Model Session Continuity Spine, Hybrid KV-Cache & Dual-Tier Observability
+  status: completed
+  horizon: baseline_completed
+  track: Track 5
+  wave: 0
+  fr_refs:
+  - FR-47
+  - FR-48
+  provides:
+  - cowok:real-cancel-and-rewind
+  - cowok:vision-attachment-path-1
+  - cowok:truthful-harness-telemetry-v2
+  - session-turns-dag
+  - fts5-rag-idpi
+  consumes:
+  - EPIC-04
+  - EPIC-11
+  - EPIC-17
+  - '[@epic:EPIC-04]'
+  - '[@epic:EPIC-11]'
+  - '[@epic:EPIC-17]'
+  owns_entities:
+  - SessionTurn
+  - SessionCompactionAnchor
+  - GeminiCacheHandle
+  - SessionProviderThread
+  - ProjectInputChunk
+  - OrchestratorWave
+  mutates_entities:
+  - HarnessSessionDiagnostic
+  spec_path: specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-18/epic.md
+  depends_on:
+  - EPIC-04
+  - EPIC-11
+  - EPIC-17
+  db_write_set:
+  - '[@entity:GeminiCacheHandle]'
+  - '[@entity:HarnessSessionDiagnostic]'
+  - '[@entity:OrchestratorWave]'
+  - '[@entity:ProjectInputChunk]'
+  - '[@entity:SessionCompactionAnchor]'
+  - '[@entity:SessionProviderThread]'
+  - '[@entity:SessionTurn]'
+- id: EPIC-19
+  value_stream: VS-05
+  title: Agent Runtime Capabilities, Safe Web Research, JIT Permissions & Kernel-Isolated
+    Execution Sandbox
+  status: completed
+  horizon: P0_MVP
+  track: Track 5
+  wave: 1
+  fr_refs:
+  - FR-52
+  - FR-53
+  - FR-54
+  - FR-55
+  - FR-56
+  provides:
+  - cowok:web-research-ssrf-safe
+  - cowok:parallel-react-loop
+  - cowok:jit-permission-card
+  - cowok:project-jailed-workspace-files
+  - cowok:agy-provider-actual-telemetry
+  - cowok:outbound-mcp-client
+  - cowok:visual-verify-loop
+  - cowok:os-container-sandbox-r2-r3
+  consumes:
+  - EPIC-08
+  - EPIC-09
+  - EPIC-11
+  - EPIC-18
+  - '[@epic:EPIC-08]'
+  - '[@epic:EPIC-09]'
+  - '[@epic:EPIC-11]'
+  - '[@epic:EPIC-18]'
+  owns_entities: []
+  mutates_entities:
+  - McpToolPolicy
+  - HarnessSessionDiagnostic
+  - CasAttachment
+  spec_path: specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-19/epic.md
+  depends_on:
+  - EPIC-08
+  - EPIC-09
+  - EPIC-11
+  - EPIC-18
+  db_write_set:
+  - '[@entity:CasAttachment]'
+  - '[@entity:HarnessSessionDiagnostic]'
+  - '[@entity:McpToolPolicy]'
+  scheduled_wave: 1
+  worktree_track: Track 1
+schedule_summary:
+  schedule_sha256: 70e2810849a8aaa26ef4a29e64a9afedd4b74736aec10aa986dc22809d4c4faf
+  updated_at: '2026-12-23T03:48:41.602404+00:00'
+  wave_count: 0
+  ready_now_epics: []
+  tracks:
+    Track 1: []

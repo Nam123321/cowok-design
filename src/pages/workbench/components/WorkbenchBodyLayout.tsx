@@ -18,6 +18,8 @@ import { useWorkbenchSplitter } from "../hooks/useWorkbenchSplitter";
 import { useWorkbenchAttachments } from "../hooks/useWorkbenchAttachments";
 import { useWorkbenchGraphHandlers } from "../hooks/useWorkbenchGraphHandlers";
 import type { LegacySettingsTabId } from "../../../lib/validations/settings-workspace";
+import type { JitPermissionCard } from "../../../lib/validations/bot-fleet";
+import type { JitPermissionCardStatus, JitPermissionDecisionSubmission } from "../../../components/workbench/JitPermissionCard";
 import { ThemeMode } from "./WorkbenchTopNav";
 import { DEFAULT_FLOW_PROJECT_ID, WorkbenchProject } from "../constants";
 import { WorkbenchCanvasTabArea, WorkbenchSplitterDivider } from "./WorkbenchCanvasTabArea";
@@ -59,6 +61,10 @@ export interface WorkbenchBodyLayoutProps {
   onArchiveSession?: (sessionId: string) => void;
   onUnarchiveSession?: (sessionId: string) => void;
   onLinkProjectFolder?: (projId: string) => void;
+  pendingPermissionCard?: JitPermissionCard | null;
+  pendingPermissionStatus?: JitPermissionCardStatus;
+  pendingPermissionError?: string | null;
+  onPermissionDecision?: (submission: JitPermissionDecisionSubmission) => Promise<void> | void;
   activeTabId: string;
   onTabChange: (id: string, format: CanvasTabItem["format"]) => void;
   splitter: ReturnType<typeof useWorkbenchSplitter>;
@@ -224,6 +230,10 @@ export const WorkbenchBodyLayout: React.FC<WorkbenchBodyLayoutProps> = (p) => {
           onRemoveAttachmentChip={p.attachments.handleRemoveAttachmentChip} onAttachFiles={p.attachments.handleAddFileChips}
           onClearAttachments={p.attachments.handleClearAttachments} onOpenSettings={p.onOpenSettings}
           onCreateDeliverableSession={p.onCreateDeliverableSession}
+          pendingPermissionCard={p.pendingPermissionCard}
+          pendingPermissionStatus={p.pendingPermissionStatus}
+          pendingPermissionError={p.pendingPermissionError}
+          onPermissionDecision={p.onPermissionDecision}
           proposalControls={{ selectedNodeId: p.state.selectedNodeId, selectedNodeKey: primaryNode?.screenKey || null, proposalsCount: proposalCtrl.proposalsCount, isDesignerTalkOpen: proposalCtrl.isDesignerTalkOpen, isDrawerOpen: proposalCtrl.isDrawerOpen, onToggleDesignerTalk: () => proposalCtrl.setIsDesignerTalkOpen((prev) => !prev), onToggleDrawer: () => proposalCtrl.setIsDrawerOpen((prev) => !prev) }}
         />
         <WorkbenchSplitterDivider isDragging={p.splitter.isDraggingSplitter} onMouseDown={p.splitter.handleSplitterMouseDown} />

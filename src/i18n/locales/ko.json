@@ -282,7 +282,23 @@
     "mentionVaultBadge": "파일",
     "fileMentionEmpty": "프로젝트 파일이 없습니다",
     "dropAttachTrayHint": "놓아서 채팅에 첨부",
-    "dropInsertInlineTagHint": "놓아서 커서 위치에 태그 삽입"
+    "dropInsertInlineTagHint": "놓아서 커서 위치에 태그 삽입",
+    "jitPermission": {
+      "approveOnce": "1회 허용",
+      "deny": "거부",
+      "customAnswer": "직접 입력",
+      "customPlaceholder": "지시사항을 입력하세요...",
+      "submitCustom": "전송",
+      "revealParams": "보기",
+      "hideParams": "숨기기",
+      "resolvedApproved": "1회 허용됨",
+      "resolvedDenied": "거부됨",
+      "resolvedCustom": "답변 완료",
+      "cancelledNotice": "요청이 취소됨",
+      "submitError": "응답을 전송하지 못했습니다. 다시 시도해 주세요.",
+      "parallelRound": "병렬",
+      "roundSteps": "단계"
+    }
   },
   "canvas": {
     "userflowLens": "사용자 흐름",
@@ -809,7 +825,29 @@
     "minutesDefaultSuffix": "분 (기본값)",
     "minutesUnit": "분",
     "spellCheckTitle": "자동 수정 및 맞춤법 검사",
-    "spellCheckDesc": "채팅에서 기술 용어나 코드명이 자동으로 바뀌지 않도록 기본값이 꺼짐입니다."
+    "spellCheckDesc": "채팅에서 기술 용어나 코드명이 자동으로 바뀌지 않도록 기본값이 꺼짐입니다.",
+    "webResearch": {
+      "cardTitle": "웹 리서치 및 검색",
+      "cardSubtitle": "Cowok이 공개 문서와 GitHub 저장소를 가져오는 방식을 제어합니다. 사설 네트워크와 금지 포트는 항상 차단됩니다.",
+      "enabledTitle": "웹 리서치 활성화",
+      "enabledDesc": "SSRF, DNS 고정 및 라이선스 보호 아래 공개 HTTPS 페이지와 GitHub 저장소 읽기를 허용합니다.",
+      "agySearchTitle": "Agy 웹 검색 허용",
+      "sessionOnlyBadge": "세션 전용",
+      "agySearchDesc": "현재 세션에서만 제한된 search_web 권한을 부여하며 다른 도구 권한은 우회하지 않습니다.",
+      "agyRequiresParent": "세션 전용 웹 검색을 사용하려면 위 웹 리서치를 먼저 켜세요.",
+      "guardSummary": "항상 활성: HTTPS 전용, DNS 고정, 사설/로컬 차단, 금지 포트 차단, 라이선스/ToS 제한."
+    },
+    "visualVerifyUnavailableTitle": "실시간 브라우저 검증을 사용할 수 없음",
+    "visualVerifyUnavailableBody": "로컬 Chromium이 감지되지 않았습니다. 정적 QC 감사({{fallback}})는 허위 통과 영수증 없이 계속 사용할 수 있습니다.",
+    "externalMcpTitle": "외부 MCP 서버 및 도구 정책",
+    "externalMcpDesc": "원격 서버는 DNS 고정 SSRF 보호가 적용된 HTTPS가 필수입니다. 변경 도구는 명시적으로 허용하기 전까지 비활성화됩니다.",
+    "externalMcpEmpty": "구성된 외부 MCP 서버가 없습니다.",
+    "externalMcpHideBtn": "숨기기",
+    "externalMcpRevealBtn": "보기",
+    "externalMcpEnabledLabel": "활성화됨",
+    "externalMcpAllowMutatingLabel": "변경 도구 허용",
+    "externalMcpAllowMutatingWarning": "경고: 외부 쓰기 또는 상태 변경을 허용합니다. 필요하지 않으면 꺼 두세요.",
+    "mcpHttpsRequiredError": "원격 MCP 서버는 자격 증명이 없는 https:// 주소를 사용해야 합니다."
   },
   "flow": {
     "dagCanvas": "DAG 2D 캔버스",

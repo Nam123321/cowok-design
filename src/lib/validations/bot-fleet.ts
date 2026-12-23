@@ -68,6 +68,8 @@ export const BotFleetExecuteRequestSchema = z
     attachmentIds: z.array(z.string().trim().min(1).max(MAX_NODE_ID_LEN)).max(MAX_ATTACHMENT_IDS).optional(),
     portalKey: optionalSafeScopeField("portalKey", MAX_PORTAL_KEY_LEN, SAFE_SESSION_ID_RE),
     prompt: z.string().trim().min(1).max(MAX_PROMPT_LEN),
+    webResearchEnabled: z.boolean().optional(),
+    agyAllowWebSearch: z.boolean().optional(),
     timeoutMs: z
       .number()
       .int()
@@ -336,3 +338,81 @@ export const HarnessSessionMetricsResponseSchema = z
   })
   .strict();
 export type HarnessSessionMetricsResponse = z.infer<typeof HarnessSessionMetricsResponseSchema>;
+
+const MAX_PERMISSION_REQUEST_ID_LEN = 128;
+const MAX_PERMISSION_CUSTOM_ANSWER_LEN = 4000;
+
+export const JitPermissionCardKindSchema = z.enum(["permission", "clarification"]);
+export type JitPermissionCardKind = z.infer<typeof JitPermissionCardKindSchema>;
+
+export const JitPermissionCardSchema = z
+  .object({
+    requestId: z.string().trim().min(1).max(MAX_PERMISSION_REQUEST_ID_LEN),
+    sessionId: z
+      .string()
+      .trim()
+      .min(1)
+      .max(MAX_SESSION_ID_LEN)
+      .regex(SAFE_SESSION_ID_RE, "sessionId must contain only [A-Za-z0-9._-]")
+      .refine((v) => !v.includes(".."), "sessionId must not contain '..'"),
+    kind: JitPermissionCardKindSchema,
+    title: z.string().trim().min(1).max(200),
+    prompt: z.string().trim().min(1).max(2000),
+    toolName: z.string().trim().min(1).max(128).nullable().optional(),
+    targetPreview: z.string().max(2000).nullable().optional(),
+    options: z.array(z.string().trim().min(1).max(300)).max(12).default([]),
+    createdAtMs: z.number().int().min(0),
+  })
+  .strict();
+export type JitPermissionCard = z.infer<typeof JitPermissionCardSchema>;
+
+export const PermissionDecisionKindSchema = z.enum(["approve_once", "deny", "custom"]);
+export type PermissionDecisionKind = z.infer<typeof PermissionDecisionKindSchema>;
+
+export const BotFleetPermissionDecisionRequestSchema = z
+  .object({
+    requestId: z.string().trim().min(1).max(MAX_PERMISSION_REQUEST_ID_LEN),
+    sessionId: z
+      .string()
+      .trim()
+      .min(1)
+      .max(MAX_SESSION_ID_LEN)
+      .regex(SAFE_SESSION_ID_RE, "sessionId must contain only [A-Za-z0-9._-]")
+      .refine((v) => !v.includes(".."), "sessionId must not contain '..'"),
+    decision: PermissionDecisionKindSchema,
+    customAnswer: z.string().trim().max(MAX_PERMISSION_CUSTOM_ANSWER_LEN).optional(),
+  })
+  .strict()
+  .superRefine((val, ctx) => {
+    if (val.decision === "custom" && (!val.customAnswer || val.customAnswer.trim().length === 0)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["customAnswer"],
+        message: "customAnswer is required when decision is 'custom'",
+      });
+    }
+  });
+export type BotFleetPermissionDecisionRequest = z.infer<
+  typeof BotFleetPermissionDecisionRequestSchema
+>;
+
+export const BotFleetPermissionDecisionDataSchema = z
+  .object({
+    resolved: z.boolean(),
+    requestId: z.string().min(1),
+    sessionId: z.string().min(1),
+    decision: PermissionDecisionKindSchema,
+  })
+  .strict();
+export type BotFleetPermissionDecisionData = z.infer<typeof BotFleetPermissionDecisionDataSchema>;
+
+export const BotFleetPermissionDecisionResponseSchema = z
+  .object({
+    ok: z.literal(true),
+    data: BotFleetPermissionDecisionDataSchema,
+    requestId: z.string().min(1),
+  })
+  .strict();
+export type BotFleetPermissionDecisionResponse = z.infer<
+  typeof BotFleetPermissionDecisionResponseSchema
+>;

@@ -1396,6 +1396,7 @@ pub struct McpServerDto {
     pub command_or_url: String,
     pub permission_tier: String,
     pub enabled: bool,
+    pub allow_mutating_tools: bool,
     pub last_health_status: String,
     pub created_at: String,
     pub updated_at: String,
@@ -1414,6 +1415,8 @@ pub struct UpsertMcpServerInput {
     pub permission_tier: String,
     #[serde(default = "default_enabled_true")]
     pub enabled: bool,
+    #[serde(default)]
+    pub allow_mutating_tools: Option<bool>,
 }
 
 fn default_transport_kind() -> String {
@@ -1430,6 +1433,11 @@ fn default_enabled_true() -> bool {
 
 fn map_mcp_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<McpServerDto> {
     let en: i64 = row.get(8)?;
+    let permission_tier: String = row.get(7)?;
+    let allow_mutating_tools = matches!(
+        permission_tier.trim().to_ascii_lowercase().as_str(),
+        "revise_propose" | "write" | "admin" | "auto_sandbox"
+    );
     Ok(McpServerDto {
         id: row.get(0)?,
         tenant_id: row.get(1)?,
@@ -1438,8 +1446,9 @@ fn map_mcp_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<McpServerDto> {
         display_name: row.get(4)?,
         transport_kind: row.get(5)?,
         command_or_url: row.get(6)?,
-        permission_tier: row.get(7)?,
+        permission_tier,
         enabled: en != 0,
+        allow_mutating_tools,
         last_health_status: row.get(9)?,
         created_at: epoch_ms_to_iso(row.get(10)?),
         updated_at: epoch_ms_to_iso(row.get(11)?),
@@ -1792,28 +1801,30 @@ fn is_loopback_authority(url_str: &str) -> bool {
     false
 }
 
-fn validate_mcp_target(transport_kind: &str, raw_target: &str) -> Result<String, Response> {
-    let target = check_non_empty_id(raw_target, "commandOrUrl")?;
-    if target.chars().any(|c| c.is_control()) {
-        return Err(json_err(
-            StatusCode::BAD_REQUEST,
+pub(crate) fn validate_mcp_target_rule(
+    transport_kind: &str,
+    raw_target: &str,
+) -> Result<String, (&'static str, String)> {
+    let target = raw_target.trim();
+    if target.is_empty() {
+        return Err((
             "VALIDATION_ERROR",
-            "commandOrUrl cannot contain control characters",
+            "commandOrUrl cannot be empty".to_string(),
+        ));
+    }
+    if target.chars().any(|c| c.is_control()) {
+        return Err((
+            "VALIDATION_ERROR",
+            "commandOrUrl cannot contain control characters".to_string(),
         ));
     }
     if transport_kind == "http_sse" {
-        validate_ssrf_safe_url(&target, true).map_err(|e| {
-            json_err(
-                StatusCode::BAD_REQUEST,
+        validate_ssrf_safe_url(target, true)
+            .map_err(|e| ("SSRF_VIOLATION", format!("http_sse URL rejected: {e}")))?;
+        if !target.to_ascii_lowercase().starts_with("https://") && !is_loopback_authority(target) {
+            return Err((
                 "SSRF_VIOLATION",
-                format!("http_sse URL rejected: {e}"),
-            )
-        })?;
-        if !target.to_ascii_lowercase().starts_with("https://") && !is_loopback_authority(&target) {
-            return Err(json_err(
-                StatusCode::BAD_REQUEST,
-                "SSRF_VIOLATION",
-                "Remote http_sse MCP servers must use https://",
+                "Remote http_sse MCP servers must use https://".to_string(),
             ));
         }
     } else {
@@ -1821,30 +1832,26 @@ fn validate_mcp_target(transport_kind: &str, raw_target: &str) -> Result<String,
             .iter()
             .any(|ch| target.contains(ch))
         {
-            return Err(json_err(
-                StatusCode::BAD_REQUEST,
+            return Err((
                 "VALIDATION_ERROR",
-                "stdio commandOrUrl contains disallowed shell metacharacters",
+                "stdio commandOrUrl contains disallowed shell metacharacters".to_string(),
             ));
         }
         let tokens: Vec<&str> = target.split_whitespace().collect();
         let Some(first_tok) = tokens.first().copied() else {
-            return Err(json_err(
-                StatusCode::BAD_REQUEST,
+            return Err((
                 "VALIDATION_ERROR",
-                "stdio commandOrUrl cannot be empty",
+                "stdio commandOrUrl cannot be empty".to_string(),
             ));
         };
         if first_tok.contains('/') || first_tok.contains('\\') {
-            return Err(json_err(
-                StatusCode::BAD_REQUEST,
+            return Err((
                 "VALIDATION_ERROR",
-                "stdio runner must be an unqualified allowlisted binary name without path separators",
+                "stdio runner must be an unqualified allowlisted binary name without path separators".to_string(),
             ));
         }
         if !ALLOWED_STDIO_RUNNERS.contains(&first_tok) {
-            return Err(json_err(
-                StatusCode::BAD_REQUEST,
+            return Err((
                 "VALIDATION_ERROR",
                 format!("stdio runner '{first_tok}' is not in allowed MCP launcher allowlist"),
             ));
@@ -1874,18 +1881,16 @@ fn validate_mcp_target(transport_kind: &str, raw_target: &str) -> Result<String,
                     .chars()
                     .any(|ch| matches!(ch, 'c' | 'e' | 'p' | 'r')))
             {
-                return Err(json_err(
-                    StatusCode::BAD_REQUEST,
+                return Err((
                     "VALIDATION_ERROR",
-                    "stdio inline code execution and preload flags are blocked",
+                    "stdio inline code execution and preload flags are blocked".to_string(),
                 ));
             }
             if matches!(first_tok, "python" | "python3") && raw_arg == "-m" {
                 let Some(&module_name) = iter.peek() else {
-                    return Err(json_err(
-                        StatusCode::BAD_REQUEST,
+                    return Err((
                         "VALIDATION_ERROR",
-                        "python -m requires a valid module name",
+                        "python -m requires a valid module name".to_string(),
                     ));
                 };
                 let mod_lower = module_name.to_ascii_lowercase();
@@ -1899,8 +1904,7 @@ fn validate_mcp_target(transport_kind: &str, raw_target: &str) -> Result<String,
                         .iter()
                         .any(|b| mod_lower == *b || mod_lower.starts_with(&format!("{b}.")))
                 {
-                    return Err(json_err(
-                        StatusCode::BAD_REQUEST,
+                    return Err((
                         "VALIDATION_ERROR",
                         format!("python module '{module_name}' is not permitted for stdio MCP"),
                     ));
@@ -1912,15 +1916,20 @@ fn validate_mcp_target(transport_kind: &str, raw_target: &str) -> Result<String,
                     .iter()
                     .any(|ext| arg_lower.ends_with(ext))
             {
-                return Err(json_err(
-                    StatusCode::BAD_REQUEST,
+                return Err((
                     "VALIDATION_ERROR",
-                    "Direct arbitrary script file execution is blocked for interpreter stdio runners",
+                    "Direct arbitrary script file execution is blocked for interpreter stdio runners".to_string(),
                 ));
             }
         }
     }
-    Ok(target)
+    Ok(target.to_string())
+}
+
+fn validate_mcp_target(transport_kind: &str, raw_target: &str) -> Result<String, Response> {
+    let target = check_non_empty_id(raw_target, "commandOrUrl")?;
+    validate_mcp_target_rule(transport_kind, &target)
+        .map_err(|(code, msg)| json_err(StatusCode::BAD_REQUEST, code, msg))
 }
 
 pub async fn handle_upsert_mcp_server(
@@ -1938,15 +1947,19 @@ pub async fn handle_upsert_mcp_server(
         ));
     }
     let target = validate_mcp_target(&req.transport_kind, &req.command_or_url)?;
-    let perm_tier = req.permission_tier.trim().to_string();
+    let perm_tier = match req.allow_mutating_tools {
+        Some(true) => "revise_propose".to_string(),
+        Some(false) => "read_only".to_string(),
+        None => req.permission_tier.trim().to_string(),
+    };
     if !matches!(
         perm_tier.as_str(),
-        "read_only" | "ask" | "auto_sandbox" | "admin"
+        "read_only" | "revise_propose" | "ask" | "auto_sandbox" | "admin"
     ) {
         return Err(json_err(
             StatusCode::BAD_REQUEST,
             "VALIDATION_ERROR",
-            "permissionTier must be 'read_only', 'ask', 'auto_sandbox', or 'admin'",
+            "permissionTier must be 'read_only', 'revise_propose', 'ask', 'auto_sandbox', or 'admin'",
         ));
     }
     let proj_opt = match req.project_id {

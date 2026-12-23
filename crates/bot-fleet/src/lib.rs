@@ -18,6 +18,7 @@ pub mod model_registry;
 pub mod normalizer;
 pub mod orchestrator;
 pub mod posix_sandbox;
+pub mod sandbox_runtime;
 pub mod session_dir;
 pub mod swarm_leases;
 

@@ -958,7 +958,7 @@ pub fn read_file_in_dir_fd(
     let c_name = CString::new(name.as_bytes()).map_err(|_| HarnessError::PathTraversalDenied {
         path: label.clone(),
     })?;
-    let rd_flags = libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+    let rd_flags = libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK;
     let raw = unsafe { libc::openat(dir_fd.as_raw_fd(), c_name.as_ptr(), rd_flags) };
     if raw < 0 {
         let err = std::io::Error::last_os_error();
@@ -1062,7 +1062,7 @@ pub fn ensure_regular_file_or_init_in_dir_fd(
     let c_name = CString::new(name.as_bytes()).map_err(|_| HarnessError::PathTraversalDenied {
         path: label.clone(),
     })?;
-    let rd_flags = libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+    let rd_flags = libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK;
     let raw = unsafe { libc::openat(dir_fd.as_raw_fd(), c_name.as_ptr(), rd_flags) };
     if raw >= 0 {
         let fd = unsafe { OwnedFd::from_raw_fd(raw) };
@@ -1874,4 +1874,29 @@ pub(super) async fn handle_verify_path_token_v2(
         "ancestor_dev_ino": payload.ancestor_dev_ino,
         "target_exists": payload.target_exists,
     })))
+}
+
+#[cfg(all(test, unix))]
+mod fifo_tests {
+    use super::*;
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+
+    #[test]
+    fn read_file_in_dir_fd_rejects_fifo_without_blocking() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let fifo_path = dir.path().join("pipe.fifo");
+        let c_fifo = CString::new(fifo_path.as_os_str().as_bytes()).expect("cstr");
+        // SAFETY: `c_fifo` is a valid NUL-terminated path inside an owned tempdir.
+        let rc = unsafe { libc::mkfifo(c_fifo.as_ptr(), 0o600) };
+        assert_eq!(rc, 0, "mkfifo should succeed");
+
+        let dir_fd = open_dir_abs_nofollow(dir.path()).expect("open tempdir nofollow");
+        let err = read_file_in_dir_fd(&dir_fd, std::ffi::OsStr::new("pipe.fifo"), 1024)
+            .expect_err("FIFO read must fail closed immediately");
+        match err {
+            HarnessError::BoundaryViolation { .. } => {}
+            other => panic!("expected BoundaryViolation for FIFO, got {other:?}"),
+        }
+    }
 }

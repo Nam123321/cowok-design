@@ -4,6 +4,7 @@
 
 pub mod catalog;
 pub mod host_installer;
+pub mod outbound_client;
 pub mod protocol;
 pub mod solvers;
 

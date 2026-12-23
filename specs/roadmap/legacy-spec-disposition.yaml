@@ -1,0 +1,66 @@
+schema_version: "1.0"
+id: "spoke:legacy-spec-disposition"
+generated_at: "2026-12-22T06:00:00Z"
+legacy_root: "_iwish-output"
+policy: "G-NO-WIPE (100% of _iwish-output/ retained untouched as read-only archive)"
+
+clusters:
+  - path: "_iwish-output/1. Idea Discovery/"
+    disposition: "SYNTHESIZED_INTO_HUBS"
+    target: "specs/product/strategy-and-discovery.md, specs/research/deep-research-synthesis.md, specs/library/library-index.yaml"
+    notes: "9 research dossiers indexed and preserved verbatim read-only."
+
+  - path: "_iwish-output/2. Product Planning/"
+    disposition: "SYNTHESIZED_INTO_HUBS"
+    target: "specs/PRODUCT.md, specs/ARCHITECTURE.md, specs/DATA_AND_API.md, specs/DESIGN.md"
+    notes: "Reconciled stale counts (11 -> 12 crates; V8/V18 -> V57 / 124 Prisma mirror models)."
+
+  - path: "_iwish-output/2. Product Planning/ADRs/"
+    disposition: "SYNTHESIZED_INTO_HUBS"
+    target: "specs/architecture/adr-registry.md"
+    notes: "ADR-001..ADR-010 (excluding absent 005/008 files) indexed cleanly."
+
+  - path: "_iwish-output/3. Development/1. Epic & Story/VS-01..VS-07 (Epic-01..Epic-18)"
+    disposition: "RETAINED_READONLY_ARCHIVE"
+    target: "specs/epics/<vs>/<EPIC-01..EPIC-18>/epic.md"
+    notes: "Completed maturity baseline summarized in canonical epic.md files pointing to archived story specs."
+
+  - path: "_iwish-output/3. Development/1. Epic & Story/VS-05.../Epic-19/"
+    disposition: "MIGRATED_CANONICAL_EPIC_19"
+    target: "specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-19/"
+    notes: "Full Epic-19 + Story-19.1..19.5 migrated into canonical I-Wish 2.0 format (status: draft). Original folder preserved untouched."
+
+  - path: "_iwish-output/3. Development/development-roadmap.md"
+    disposition: "RETAINED_READONLY_ARCHIVE"
+    target: "specs/ROADMAP.md, specs/roadmap/epic-dependency-dag.yaml"
+    notes: "Superseded due to stale count conflict (REC-20) reconciled against sprint-status.yaml + codebase."
+
+  - path: "_iwish-output/3. Development/sprint-status.yaml"
+    disposition: "RETAINED_READONLY_ARCHIVE"
+    target: "specs/ROADMAP.md, specs/epics/"
+    notes: "Authoritative baseline completion ledger for Epic-01..Epic-18."
+
+  - path: "_iwish-output/reviews/"
+    disposition: "RETAINED_READONLY_ARCHIVE"
+    target: "specs/library/library-index.yaml"
+    notes: "Historical Story & Codex code reviews preserved read-only."
+
+  - path: "_iwish-output/epic-evaluations/"
+    disposition: "RETAINED_READONLY_ARCHIVE"
+    target: "specs/quality/qa-scenarios-index.md"
+    notes: "Epic-01..17 evaluation reports and party-mode transcripts preserved read-only."
+
+  - path: "_iwish-output/unknowns/"
+    disposition: "RETAINED_READONLY_ARCHIVE"
+    target: "specs/quality/qa-scenarios-index.md"
+    notes: "Historical unknowns reports preserved read-only."
+
+  - path: "_iwish-output/_state/ & _iwish-output/adhoc-workspace/"
+    disposition: "RETAINED_READONLY_ARCHIVE"
+    target: "N/A (ephemeral I-Wish 1.0 runtime history)"
+    notes: "Kept untouched under G-NO-WIPE."
+
+  - path: ".iwish/references/project-agents-constitution.md"
+    disposition: "CANONICAL_PRESERVED_VERBATIM"
+    target: "AGENTS.md, specs/PRODUCT.md, specs/ARCHITECTURE.md, specs/SECURITY_AND_OPS.md"
+    notes: "5 Constitutional Laws, 14-Skill Quarantine Fence, and 4 Engineering Invariants preserved verbatim."

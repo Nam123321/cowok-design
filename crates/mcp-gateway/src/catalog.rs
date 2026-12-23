@@ -75,6 +75,8 @@ pub fn required_capability_for_mcp_tool(tool_name: &str) -> Option<String> {
         Some("rea-upstream".to_string())
     } else if lower.contains("hyperframes") || lower == "hyperframes-peer" {
         Some("hyperframes-peer".to_string())
+    } else if lower == "cowok_external_mcp_call" || lower == "external-mcp" {
+        Some("external-mcp".to_string())
     } else if lower.contains("ephemeral_tool") {
         Some("ephemeral-tool-jail".to_string())
     } else if lower.starts_with("cowok_") {
@@ -258,6 +260,54 @@ pub fn cohesive_tool_policies(now: i64) -> Vec<ToolPolicyRecord> {
             enabled: true,
             mcp_callable: true,
             description: "Export a self-contained CSP-hashed offline HTML5 bundle (scrollable LIVE_WEB by default, or 16:9 Stageshow deck when enablePresenter=true).".to_string(),
+            updated_at: now,
+        },
+        ToolPolicyRecord {
+            tool_name: "cowok_web_research".to_string(),
+            permission_tier: PermissionTier::ReadOnly,
+            enabled: true,
+            mcp_callable: true,
+            description: "Fetch public HTTPS pages or inspect GitHub repository metadata/README safely with DNS-pinned SSRF guards, license/ToS checks, and IDPI untrusted_data framing.".to_string(),
+            updated_at: now,
+        },
+        ToolPolicyRecord {
+            tool_name: "cowok_ask_user".to_string(),
+            permission_tier: PermissionTier::ReadOnly,
+            enabled: true,
+            mcp_callable: false,
+            description: "Pause mid-turn to ask the user a structured clarification or one-time JIT permission approval card.".to_string(),
+            updated_at: now,
+        },
+        ToolPolicyRecord {
+            tool_name: "cowok_workspace_files".to_string(),
+            permission_tier: PermissionTier::ReadOnly,
+            enabled: true,
+            mcp_callable: true,
+            description: "Safely list, read (bounded lines/bytes), or grep text files inside the active project workspace using O_NOFOLLOW jails, secret/binary denylists, and IDPI untrusted_data framing.".to_string(),
+            updated_at: now,
+        },
+        ToolPolicyRecord {
+            tool_name: "cowok_visual_verify".to_string(),
+            permission_tier: PermissionTier::Inspect,
+            enabled: true,
+            mcp_callable: true,
+            description: "Render saved HTML artifacts in a loopback-only offline sandbox via local headless Chromium (Desktop 1440x900 & Mobile 390x844) to inspect horizontal overflow and console errors; degrades honestly to VISUAL_RUNTIME_UNAVAILABLE when Chromium is absent.".to_string(),
+            updated_at: now,
+        },
+        ToolPolicyRecord {
+            tool_name: "cowok_external_mcp_call".to_string(),
+            permission_tier: PermissionTier::Inspect,
+            enabled: true,
+            mcp_callable: true,
+            description: "Discover or invoke tools on a user-registered, enabled external MCP server through 4-Gate CapabilityEnforcer, DNS-pinned SSRF guards, and IDPI untrusted_data framing.".to_string(),
+            updated_at: now,
+        },
+        ToolPolicyRecord {
+            tool_name: "cowok_rea_sandbox_exec".to_string(),
+            permission_tier: PermissionTier::Inspect,
+            enabled: true,
+            mcp_callable: true,
+            description: "Execute approved /rea Tier R2/R3 commands inside the fail-closed OS/container SandboxRuntimeRunner (Seatbelt/bwrap/OCI) with RLIMIT bounds and unified ReaExecutionReceipt.".to_string(),
             updated_at: now,
         },
     ]
@@ -495,6 +545,72 @@ pub fn tool_input_schema_full(tool_name: &str) -> Value {
                 "html": { "type": "string" },
                 "enablePresenter": { "type": "boolean", "description": "false (default) exports scrollable LIVE_WEB; true wraps 16:9 Stageshow deck" },
                 "enableMotionRuntime": { "type": "boolean" }
+            }
+        }),
+        "cowok_web_research" => json!({
+            "type": "object",
+            "required": ["action"],
+            "properties": {
+                "action": { "type": "string", "enum": ["fetch_url", "github_repo", "web_search"] },
+                "url": { "type": "string", "description": "Public https:// URL for fetch_url" },
+                "repo": { "type": "string", "description": "owner/repo or https://github.com/owner/repo for github_repo" },
+                "query": { "type": "string", "description": "Search query for opt-in web_search" },
+                "maxBytes": { "type": "integer", "description": "Optional truncation ceiling (capped at 262144 bytes)" }
+            }
+        }),
+        "cowok_ask_user" => json!({
+            "type": "object",
+            "required": ["title", "prompt"],
+            "properties": {
+                "kind": { "type": "string", "enum": ["permission", "clarification"] },
+                "title": { "type": "string" },
+                "prompt": { "type": "string" },
+                "toolName": { "type": "string" },
+                "targetPreview": { "type": "string" },
+                "options": { "type": "array", "items": { "type": "string" } }
+            }
+        }),
+        "cowok_workspace_files" => json!({
+            "type": "object",
+            "required": ["action"],
+            "properties": {
+                "action": { "type": "string", "enum": ["list", "read", "grep"] },
+                "path": { "type": "string", "description": "Relative path inside the project root" },
+                "query": { "type": "string", "description": "Substring or pattern for grep" },
+                "startLine": { "type": "integer", "minimum": 1 },
+                "maxLines": { "type": "integer", "minimum": 1, "maximum": 400 },
+                "maxMatches": { "type": "integer", "minimum": 1, "maximum": 50 }
+            }
+        }),
+        "cowok_visual_verify" => json!({
+            "type": "object",
+            "properties": {
+                "html": { "type": "string", "description": "Inline HTML artifact to verify inside loopback sandbox" },
+                "artifactPath": { "type": "string", "description": "Optional relative path to saved HTML artifact" },
+                "projectId": { "type": "string" },
+                "timeoutMs": { "type": "integer", "minimum": 1000, "maximum": 30000 }
+            }
+        }),
+        "cowok_external_mcp_call" => json!({
+            "type": "object",
+            "required": ["serverSlug", "action"],
+            "properties": {
+                "serverSlug": { "type": "string", "description": "Registered mcp_servers slug for caller tenant" },
+                "action": { "type": "string", "enum": ["list_tools", "call_tool"] },
+                "toolName": { "type": "string" },
+                "arguments": { "type": "object" },
+                "isMutating": { "type": "boolean" }
+            }
+        }),
+        "cowok_rea_sandbox_exec" => json!({
+            "type": "object",
+            "required": ["tier", "command"],
+            "properties": {
+                "tier": { "type": "string", "enum": ["r1_read_only_static", "r2_stateful_sandboxed", "r3_active_instrumentation"] },
+                "command": { "type": "string" },
+                "args": { "type": "array", "items": { "type": "string" } },
+                "workspaceRoPath": { "type": "string" },
+                "timeoutMs": { "type": "integer", "minimum": 500, "maximum": 60000 }
             }
         }),
         _ => json!({ "type": "object" }),

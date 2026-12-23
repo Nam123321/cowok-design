@@ -282,7 +282,23 @@
     "mentionVaultBadge": "File",
     "fileMentionEmpty": "Nessun file nel progetto",
     "dropAttachTrayHint": "Rilascia per allegare alla chat",
-    "dropInsertInlineTagHint": "Rilascia per inserire il tag al cursore"
+    "dropInsertInlineTagHint": "Rilascia per inserire il tag al cursore",
+    "jitPermission": {
+      "approveOnce": "Consenti una volta",
+      "deny": "Nega",
+      "customAnswer": "Risposta personalizzata",
+      "customPlaceholder": "Inserisci la tua istruzione...",
+      "submitCustom": "Invia",
+      "revealParams": "Mostra",
+      "hideParams": "Nascondi",
+      "resolvedApproved": "Consentito una volta",
+      "resolvedDenied": "Negato",
+      "resolvedCustom": "Risposto",
+      "cancelledNotice": "Richiesta annullata",
+      "submitError": "Impossibile inviare la risposta. Riprova.",
+      "parallelRound": "parallelo",
+      "roundSteps": "passaggi"
+    }
   },
   "canvas": {
     "userflowLens": "Flusso utente",
@@ -809,7 +825,29 @@
     "minutesDefaultSuffix": "min (Predefinito)",
     "minutesUnit": "min",
     "spellCheckTitle": "Correzione automatica e controllo ortografico",
-    "spellCheckDesc": "Disattivato per impostazione predefinita per non alterare termini tecnici o nomi di codice in chat."
+    "spellCheckDesc": "Disattivato per impostazione predefinita per non alterare termini tecnici o nomi di codice in chat.",
+    "webResearch": {
+      "cardTitle": "Ricerca e navigazione web",
+      "cardSubtitle": "Controlla come Cowok legge la documentazione pubblica e i repository GitHub. Reti private e porte vietate sono sempre bloccate.",
+      "enabledTitle": "Attiva ricerca web",
+      "enabledDesc": "Consenti la lettura di pagine HTTPS pubbliche e repository GitHub con protezioni SSRF, DNS-pinning e licenza.",
+      "agySearchTitle": "Consenti ricerca web di Agy",
+      "sessionOnlyBadge": "Solo sessione",
+      "agySearchDesc": "Concede accesso search_web limitato alla sola sessione corrente senza mai aggirare altri permessi.",
+      "agyRequiresParent": "Attiva la ricerca web qui sopra per abilitare la ricerca per sessione.",
+      "guardSummary": "Protezioni attive: solo HTTPS, DNS-pinning, blocco rete privata/locale, porte vietate e licenza/ToS."
+    },
+    "visualVerifyUnavailableTitle": "Verifica visiva dal vivo non disponibile",
+    "visualVerifyUnavailableBody": "Nessun Chromium locale rilevato. L'audit QC statico ({{fallback}}) resta disponibile senza creare esiti fittizi.",
+    "externalMcpTitle": "Server MCP esterni e criteri strumenti",
+    "externalMcpDesc": "I server remoti richiedono HTTPS con protezione SSRF e DNS bloccato. Gli strumenti di modifica restano disattivati senza consenso esplicito.",
+    "externalMcpEmpty": "Nessun server MCP esterno configurato.",
+    "externalMcpHideBtn": "Nascondi",
+    "externalMcpRevealBtn": "Mostra",
+    "externalMcpEnabledLabel": "Attivo",
+    "externalMcpAllowMutatingLabel": "Consenti strumenti di modifica",
+    "externalMcpAllowMutatingWarning": "Attenzione: consente scritture o modifiche di stato esterne. Tenere disattivato salvo necessità.",
+    "mcpHttpsRequiredError": "I server MCP remoti devono usare https:// senza credenziali incorporate."
   },
   "flow": {
     "dagCanvas": "Area di disegno DAG 2D",

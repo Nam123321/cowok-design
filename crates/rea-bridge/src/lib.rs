@@ -386,3 +386,46 @@ impl ReaBridgeService {
         Ok(export)
     }
 }
+
+// @story 19.5
+// Lightweight additive execution-tier metadata matching `bot_fleet::sandbox_runtime`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReaExecutionTier {
+    R1ReadOnlyStatic,
+    R2StatefulSandboxed,
+    R3ActiveInstrumentation,
+}
+
+impl ReaExecutionTier {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::R1ReadOnlyStatic => "OP_READONLY_STATIC",
+            Self::R2StatefulSandboxed => "OP_STATEFUL_SANDBOXED",
+            Self::R3ActiveInstrumentation => "OP_ACTIVE_INSTRUMENTATION",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReaSandboxBackend {
+    Seatbelt,
+    Bwrap,
+    OciDocker,
+    OciPodman,
+    Unavailable,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReaExecutionReceipt {
+    pub tier: ReaExecutionTier,
+    pub backend: ReaSandboxBackend,
+    pub command: String,
+    pub exit_code: Option<i32>,
+    pub timed_out: bool,
+    pub duration_ms: u64,
+    pub scratch_cleaned: bool,
+    pub human_approved: bool,
+}
