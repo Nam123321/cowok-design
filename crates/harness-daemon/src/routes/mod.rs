@@ -284,6 +284,10 @@ pub fn build_router(state: DaemonAppState) -> Router {
     let router = Router::new()
         .route("/api/v1/health", get(handle_health))
         .route(
+            "/.well-known/mcp/server-card.json",
+            get(mcp_gateway::handle_mcp_server_card),
+        )
+        .route(
             "/api/v1/auth/local-session",
             post(handle_issue_local_session),
         )

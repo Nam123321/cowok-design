@@ -28,8 +28,9 @@ links_to:
 ## 2. API & Protocol Surfaces
 - **Axum `harness-daemon` HTTP/SSE REST API:** **75** `.rs` files (**74** route modules + `mod.rs`) in `crates/harness-daemon/src/routes/` protected by Dual-Ingress Loopback Auth (`HMAC-SHA256 v2` / `X-Cowok-Session-Token` + replay nonces).
 - **Vite In-Process Guarded BFF:** `src/app/api/` + `src/lib/vite-bff-routes.ts` forwarding cleanly to `harness-daemon`.
-- **Universal Open MCP Server (`crates/mcp-gateway`):** JSON-RPC 2.0 (`2025-11-25`, `2025-06-18`, `2024-11-05`) over `stdio` and `Streamable HTTP/SSE` with 4 permission tiers (`READ_ONLY`, `AGENT_FACING`, `AGENT_PROPOSE_ONLY`, `HUMAN_ONLY`).
+- **Universal Open MCP Server (`crates/mcp-gateway`):** Dual-Stack JSON-RPC 2.0 (`2026-07-28` stateless core, `2025-11-25`, `2025-06-18`, `2024-11-05`) over `stdio` and `Streamable HTTP` with `server/discover`, `Mcp-Method`/`Mcp-Name` validation, SEP-1865 `ui://` (`text/html;profile=mcp-app`), and 4 permission tiers (`READ_ONLY`, `AGENT_FACING`, `AGENT_PROPOSE_ONLY`, `HUMAN_ONLY`).
 - **Delivered `EPIC-19` Contracts (`status: completed`):** `cowok_web_research`, `POST /api/v1/bot-fleet/permission-decision`, `cowok_workspace_files`, `outbound_client` / `outbound_mcp_client`, `cowok_visual_verify`, and `SandboxRuntimeRunner`.
+- **`EPIC-20` Contracts (`status: in_progress`):** `GET /.well-known/mcp/server-card.json` (SEP-2127), `POST /api/v1/mcp/hosts/verify`, safe `resolve_cowok_cli_binary()`, dynamic workspace resolution, and disk-verified host health (`Claude Desktop`, `Windsurf` added).
 
 ## 3. Colocated Data & API Spokes
 - [Domain Ontology](data/domain-ontology.md) (`[@spoke:domain-ontology]`)

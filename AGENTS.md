@@ -28,8 +28,8 @@
 <!-- BEGIN PROJECT-REALITY (Auto-synced from `iwish.config.yaml` & `specs/index.yaml` via `iwish sync`) -->
 ## 2. Project-Specific Context & Live Hub Routing: `cowok-design`
 - **Project Mission:** Design-first AI Workspace & Living Specification Harness OS (Rust/Tauri + Vite v8/React 19 + Design-Craft) (`mode: brownfield`)
-- **Context Index (Read First):** [specs/index.yaml](specs/index.yaml) (`60` specs, `226` anchors)
-- **Memory & Lessons Shard:** [specs/_index/memory.yaml](specs/_index/memory.yaml) (`0` active rules — auto-matched via Slot 4 JIT)
+- **Context Index (Read First):** [specs/index.yaml](specs/index.yaml) (`68` specs, `234` anchors)
+- **Memory & Lessons Shard:** [specs/_index/memory.yaml](specs/_index/memory.yaml) (`4` active rules — auto-matched via Slot 4 JIT)
 - **Active Portals:** `app` (`WorkbenchShell`), `superadmin` (`SuperAdminShell`)
 - **Live Interactive Visual Workbenches:**
   - 🖥️ **Architecture Phasing & Bottleneck Simulator:** `specs/architecture/visuals/architecture-phasing-simulator.html` *(Status: `NOT_GENERATED`)*

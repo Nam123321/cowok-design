@@ -32,7 +32,11 @@ links_to:
 - **`STORY-19.4`:** Outbound external MCP client (`stdio` + SSRF-safe `https://`) + headless `cowok_visual_verify` screenshot self-critique loop.
 - **`STORY-19.5`:** Fail-closed OS/Container sandbox runner for untrusted execution & `/rea` Tier `R2`/`R3`.
 
-## 4. Colocated AI Spokes
+## 4. Active `EPIC-20` MCP 2026 Dual-Stack & Onboarding (`status: in_progress`)
+- **`STORY-20.1`:** Safe `cowok-design` binary resolver, JSON-RPC 2.0 notification silence/`202 Accepted`, and dynamic workspace resolution (`roots/list` + `_meta`).
+- **`STORY-20.2`:** Dual-stack `2026-07-28` stateless core (`server/discover`, `Mcp-Method`/`Mcp-Name`, outbound probe fallback), SEP-1865 `ui://` (`text/html;profile=mcp-app` + `AppBridge`), SEP-2127 Server Card, and disk-verified host health UI.
+
+## 5. Colocated AI Spokes
 - [Model Routing & BYOS/BYOK Policy](ai/model-routing-policy.md) (`[@spoke:model-routing-policy]`)
 - [RAG, FTS5 & Context Graph Topology](ai/rag-and-graph-topology.md) (`[@spoke:rag-and-graph-topology]`)
 - [Prompt Templates, Caching & FinOps Registry](ai/prompt-templates-registry.md) (`[@spoke:prompt-templates-registry]`)

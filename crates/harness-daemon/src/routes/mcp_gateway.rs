@@ -14,10 +14,12 @@ use axum::{
 };
 use chrono::Utc;
 use mcp_gateway::{
-    default_tool_policies, format_sse_event, install_host_config, list_supported_hosts,
-    reject_symlinks_in_path, rollback_host_install, ActorKind, HostClientId, HostConfigFormat,
-    HostInstallError, HostInstallOptions, JsonRpcRequest, McpGatewayEngine, PermissionTier,
-    ToolPolicyRecord, WORKBENCH_APPROVAL_DEEP_LINK_BASE,
+    default_tool_policies, format_sse_event, inspect_host_config_health, install_host_config,
+    list_supported_hosts, reject_symlinks_in_path, render_host_config_snippet,
+    resolve_cowok_cli_binary, rollback_host_install, ActorKind, HostClientId, HostConfigFormat,
+    HostInstallError, HostInstallOptions, JsonRpcRequest, JsonRpcResponse, McpGatewayEngine,
+    PermissionTier, ToolPolicyRecord, ERR_HEADER_MISMATCH, MCP_APP_MIME_TYPE, MCP_UI_EXTENSION_ID,
+    SUPPORTED_PROTOCOL_VERSIONS, WORKBENCH_APPROVAL_DEEP_LINK_BASE,
 };
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
@@ -39,7 +41,7 @@ const DEFAULT_ACTIVITY_LIMIT: u32 = 50;
 const MAX_ACTIVITY_LIMIT: u32 = 200;
 const MAX_SCOPED_MCP_ENGINES: usize = 256;
 
-type McpEngineScopeKey = (String, String, String, String, bool);
+type McpEngineScopeKey = (PathBuf, String, String, String, bool);
 
 struct ScopedMcpEngineStore {
     engines: HashMap<McpEngineScopeKey, Arc<McpGatewayEngine>>,
@@ -92,7 +94,7 @@ impl ScopedMcpEngineStore {
         engine
     }
 
-    fn sync_policies_for_workspace(&self, workspace_root: &str, policies: &[ToolPolicyRecord]) {
+    fn sync_policies_for_workspace(&self, workspace_root: &Path, policies: &[ToolPolicyRecord]) {
         for ((ws, _, _, _, _), engine) in &self.engines {
             if ws == workspace_root {
                 engine.sync_tool_policies(policies);
@@ -113,12 +115,7 @@ fn resolve_scoped_mcp_engine(
     principal_role: &str,
     is_human_session: bool,
 ) -> Arc<McpGatewayEngine> {
-    let ws_key = state
-        .registry
-        .pool()
-        .workspace_root()
-        .to_string_lossy()
-        .into_owned();
+    let ws_key = state.registry.pool().workspace_root().to_path_buf();
     let tenant_trimmed = tenant_id.trim();
     let tenant_key = if tenant_trimmed.is_empty() {
         "local-default".to_string()
@@ -160,9 +157,8 @@ fn resolve_scoped_mcp_engine(
 }
 
 fn sync_workspace_mcp_policies(workspace_root: &Path, policies: &[ToolPolicyRecord]) {
-    let ws_key = workspace_root.to_string_lossy().into_owned();
     if let Ok(store) = scoped_mcp_engines().lock() {
-        store.sync_policies_for_workspace(&ws_key, policies);
+        store.sync_policies_for_workspace(workspace_root, policies);
     }
 }
 
@@ -246,6 +242,27 @@ pub struct McpHostStatusDto {
     pub latest_backup_id: Option<String>,
     pub latest_after_sha256: Option<String>,
     pub last_installed_at: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub health_status: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub configured_command: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub health_detail: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub config_snippet: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cli_command: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpHostVerifyData {
+    pub ok: bool,
+    pub binary_path: Option<String>,
+    pub protocol_version: Option<String>,
+    pub supported_protocol_versions: Vec<String>,
+    pub latency_ms: u64,
+    pub error: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -269,6 +286,8 @@ pub struct McpHostInstallRequest {
     pub backup_id: Option<String>,
     #[serde(default)]
     pub config_path_override: Option<String>,
+    #[serde(default)]
+    pub pin_workspace: Option<bool>,
 }
 
 fn default_install_action() -> String {
@@ -718,6 +737,39 @@ fn extract_host_client_label(headers: &HeaderMap) -> String {
         .unwrap_or_else(|| "external-mcp-client".to_string())
 }
 
+fn is_allowed_loopback_origin(origin: &str) -> bool {
+    let trimmed = origin.trim().to_ascii_lowercase();
+    if trimmed.is_empty() {
+        return true;
+    }
+    if matches!(
+        trimmed.as_str(),
+        "tauri://localhost" | "https://tauri.localhost"
+    ) {
+        return true;
+    }
+    for prefix in [
+        "http://127.0.0.1",
+        "http://localhost",
+        "http://[::1]",
+        "https://127.0.0.1",
+        "https://localhost",
+        "https://[::1]",
+    ] {
+        if trimmed == prefix {
+            return true;
+        }
+        if let Some(rest) = trimmed.strip_prefix(prefix) {
+            if let Some(port_part) = rest.strip_prefix(':') {
+                if !port_part.is_empty() && port_part.bytes().all(|b| b.is_ascii_digit()) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
 pub async fn handle_mcp_rpc(
     State(state): State<DaemonAppState>,
     caller: Option<Extension<VerifiedLegacyIngress>>,
@@ -727,6 +779,33 @@ pub async fn handle_mcp_rpc(
     body: Bytes,
 ) -> Response {
     let request_id = extract_request_id(&headers);
+    let mut origin_iter = headers.get_all(header::ORIGIN).iter();
+    match (origin_iter.next(), origin_iter.next()) {
+        (None, _) => {}
+        (Some(_), Some(_)) => {
+            return error_response(
+                StatusCode::FORBIDDEN,
+                "ORIGIN_REJECTED",
+                "Repeated Origin headers rejected by local MCP DNS-rebinding guard.",
+                Some("origin".to_string()),
+                None,
+                request_id,
+            );
+        }
+        (Some(val), None) => match val.to_str() {
+            Ok(origin) if !origin.trim().is_empty() && is_allowed_loopback_origin(origin) => {}
+            _ => {
+                return error_response(
+                    StatusCode::FORBIDDEN,
+                    "ORIGIN_REJECTED",
+                    "Non-loopback or malformed Origin rejected by local MCP DNS-rebinding guard.",
+                    Some("origin".to_string()),
+                    None,
+                    request_id,
+                );
+            }
+        },
+    }
     let principal = match resolve_principal(
         caller.as_ref().map(|e| &e.0),
         principal_ext.as_ref().map(|e| &e.0),
@@ -760,6 +839,162 @@ pub async fn handle_mcp_rpc(
             );
         }
     };
+    let is_notification = rpc_req.id.is_none();
+
+    // MCP 2026-07-28 header-based routing cross-validation (`-32020 HeaderMismatch`).
+    // Notifications (id-less requests) MUST stay silent (`202 Accepted`, empty body).
+    let single_routing_header = |name: &str| -> Result<Option<String>, Response> {
+        let mut iter = headers.get_all(name).iter();
+        match (iter.next(), iter.next()) {
+            (None, _) => Ok(None),
+            (Some(_), Some(_)) => {
+                if is_notification {
+                    return Err((StatusCode::ACCEPTED, axum::body::Body::empty()).into_response());
+                }
+                let err_id = rpc_req.id.clone().unwrap_or(serde_json::Value::Null);
+                Err((
+                    StatusCode::BAD_REQUEST,
+                    Json(JsonRpcResponse::err(
+                        err_id,
+                        ERR_HEADER_MISMATCH,
+                        format!("HeaderMismatch: repeated '{name}' header"),
+                        None,
+                    )),
+                )
+                    .into_response())
+            }
+            (Some(val), None) => match val.to_str() {
+                Ok(s) if !s.trim().is_empty() => Ok(Some(s.trim().to_string())),
+                _ => {
+                    if is_notification {
+                        return Err(
+                            (StatusCode::ACCEPTED, axum::body::Body::empty()).into_response()
+                        );
+                    }
+                    let err_id = rpc_req.id.clone().unwrap_or(serde_json::Value::Null);
+                    Err((
+                        StatusCode::BAD_REQUEST,
+                        Json(JsonRpcResponse::err(
+                            err_id,
+                            ERR_HEADER_MISMATCH,
+                            format!("HeaderMismatch: malformed or empty '{name}' header"),
+                            None,
+                        )),
+                    )
+                        .into_response())
+                }
+            },
+        }
+    };
+    let hdr_method = match single_routing_header("mcp-method") {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    if let Some(m) = hdr_method {
+        if m != rpc_req.method {
+            if is_notification {
+                return (StatusCode::ACCEPTED, axum::body::Body::empty()).into_response();
+            }
+            let err_id = rpc_req.id.clone().unwrap_or(serde_json::Value::Null);
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(JsonRpcResponse::err(
+                    err_id,
+                    ERR_HEADER_MISMATCH,
+                    format!(
+                        "HeaderMismatch: Mcp-Method '{m}' does not match body method '{}'",
+                        rpc_req.method
+                    ),
+                    None,
+                )),
+            )
+                .into_response();
+        }
+    }
+    let hdr_name = match single_routing_header("mcp-name") {
+        Ok(v) => v,
+        Err(resp) => return resp,
+    };
+    if let Some(n) = hdr_name {
+        let body_name = match rpc_req.method.as_str() {
+            "tools/call" | "prompts/get" => rpc_req
+                .params
+                .as_ref()
+                .and_then(|p| p.get("name"))
+                .and_then(|v| v.as_str())
+                .map(str::trim),
+            "resources/read" => rpc_req
+                .params
+                .as_ref()
+                .and_then(|p| p.get("uri"))
+                .and_then(|v| v.as_str())
+                .map(str::trim),
+            _ => None,
+        };
+        if body_name != Some(n.as_str()) {
+            if is_notification {
+                return (StatusCode::ACCEPTED, axum::body::Body::empty()).into_response();
+            }
+            let err_id = rpc_req.id.clone().unwrap_or(serde_json::Value::Null);
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(JsonRpcResponse::err(
+                    err_id,
+                    ERR_HEADER_MISMATCH,
+                    format!(
+                        "HeaderMismatch: Mcp-Name '{n}' does not match body target for '{}'",
+                        rpc_req.method
+                    ),
+                    None,
+                )),
+            )
+                .into_response();
+        }
+    }
+
+    // Validate explicit workspacePath separately — NEVER stuff a filesystem path into SQL project_id.
+    if let Some(ws_path_str) = rpc_req
+        .params
+        .as_ref()
+        .and_then(|p| {
+            p.get("arguments")
+                .and_then(|a| a.get("workspacePath"))
+                .or_else(|| {
+                    p.get("_meta")
+                        .and_then(|m| m.get("io.modelcontextprotocol/workspacePath"))
+                })
+        })
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let active_root = state
+            .registry
+            .pool()
+            .workspace_root()
+            .canonicalize()
+            .unwrap_or_else(|_| state.registry.pool().workspace_root().to_path_buf());
+        let requested_root = std::path::Path::new(ws_path_str).canonicalize();
+        if requested_root.ok().as_deref() != Some(active_root.as_path()) {
+            if is_notification {
+                return (StatusCode::ACCEPTED, axum::body::Body::empty()).into_response();
+            }
+            let err_id = rpc_req.id.clone().unwrap_or(serde_json::Value::Null);
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(JsonRpcResponse::err(
+                    err_id,
+                    mcp_gateway::ERR_INVALID_PARAMS,
+                    format!(
+                        "WORKSPACE_MISMATCH: Daemon serves workspace '{}', not '{ws_path_str}'.",
+                        active_root.display()
+                    ),
+                    None,
+                )),
+            )
+                .into_response();
+        }
+    }
 
     let actor = resolve_rpc_actor(&headers, actor_ext.as_ref().map(|e| &e.0));
     let host_client = extract_host_client_label(&headers);
@@ -913,6 +1148,10 @@ pub async fn handle_mcp_rpc(
         mcp_had_error,
         &host_client,
     );
+
+    if outcome.is_notification {
+        return (StatusCode::ACCEPTED, axum::body::Body::empty()).into_response();
+    }
 
     let wants_sse = headers
         .get(header::ACCEPT)
@@ -1340,24 +1579,39 @@ pub async fn handle_mcp_install(
         Err(err) => return map_host_install_error(err, request_id),
     };
 
-    let server_url = format!("http://{}:{}/api/v1/mcp/rpc", state.host, state.port);
-    let resolved_cmd = std::env::current_exe()
-        .ok()
-        .and_then(|p| p.canonicalize().ok().or(Some(p)))
-        .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "cowok-design".to_string());
-    let ws_arg = workspace_root.to_string_lossy().into_owned();
+    let server_url = format!("http://{}:{}/mcp", state.host, state.port);
+    let resolved_cmd_path = match resolve_cowok_cli_binary() {
+        Ok(p) => p,
+        Err(err) => return map_host_install_error(err, request_id),
+    };
+    let Some(resolved_cmd) = resolved_cmd_path.to_str().map(str::to_string) else {
+        return map_host_install_error(HostInstallError::CliBinaryNotFound, request_id);
+    };
+    let server_args = if req.pin_workspace.unwrap_or(false) {
+        let Some(ws_str) = workspace_root.to_str().map(str::to_string) else {
+            return map_host_install_error(
+                HostInstallError::MalformedConfig {
+                    path: "<workspace>".to_string(),
+                    reason: "Workspace path is not valid UTF-8".to_string(),
+                },
+                request_id,
+            );
+        };
+        vec![
+            "mcp".to_string(),
+            "serve".to_string(),
+            "--workspace".to_string(),
+            ws_str,
+        ]
+    } else {
+        vec!["mcp".to_string(), "serve".to_string()]
+    };
     let receipt = match install_host_config(&HostInstallOptions {
         host,
         config_path,
         backup_dir,
         server_command: resolved_cmd,
-        server_args: vec![
-            "mcp".to_string(),
-            "serve".to_string(),
-            "--workspace".to_string(),
-            ws_arg,
-        ],
+        server_args,
         server_url,
     }) {
         Ok(r) => r,
@@ -1451,10 +1705,18 @@ fn map_host_install_error(err: HostInstallError, request_id: String) -> Response
             None,
             request_id,
         ),
-        HostInstallError::MalformedConfig { path, reason } => error_response(
+        HostInstallError::CliBinaryNotFound => error_response(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "CLI_BINARY_NOT_FOUND",
+            "No executable 'cowok-design' CLI binary found. Install the desktop app/CLI or set COWOK_CLI_BIN.",
+            Some("serverCommand".to_string()),
+            None,
+            request_id,
+        ),
+        HostInstallError::MalformedConfig { .. } => error_response(
             StatusCode::UNPROCESSABLE_ENTITY,
             "MALFORMED_HOST_CONFIG",
-            &format!("Malformed host config at '{path}': {reason}"),
+            "Malformed host configuration file.",
             Some("configPathOverride".to_string()),
             None,
             request_id,
@@ -1565,28 +1827,67 @@ pub async fn handle_mcp_external_activity(
     let backups = query_host_backups(&conn, &principal.tenant_id).unwrap_or_default();
 
     let home_base = resolve_home_base(state.registry.pool().workspace_root());
-    let supported = list_supported_hosts(Some(&home_base));
-    let hosts: Vec<McpHostStatusDto> = supported
-        .into_iter()
-        .map(|target| {
-            let latest_active = backups
-                .iter()
-                .find(|b| b.host_id == target.host_id && !b.rolled_back);
-            McpHostStatusDto {
-                host_id: target.host_id,
-                display_name: target.display_name,
-                config_format: target.config_format,
-                default_relative_path: target.default_relative_path,
-                detected: target.detected,
-                installed: latest_active.is_some(),
-                latest_backup_id: latest_active.map(|b| b.id.clone()),
-                latest_after_sha256: latest_active.map(|b| b.after_sha256.clone()),
-                last_installed_at: latest_active.map(|b| b.created_at),
-            }
-        })
-        .collect();
+    let backups_cloned = backups.clone();
+    let hosts: Vec<McpHostStatusDto> = tokio::task::spawn_blocking(move || {
+        let supported = list_supported_hosts(Some(&home_base));
+        let snippet_cmd: Option<String> = resolve_cowok_cli_binary()
+            .ok()
+            .and_then(|p| p.to_str().map(str::to_string));
+        let snippet_args = vec!["mcp".to_string(), "serve".to_string()];
+        supported
+            .into_iter()
+            .map(|target| {
+                let latest_active = backups_cloned
+                    .iter()
+                    .find(|b| b.host_id == target.host_id && !b.rolled_back);
+                let parsed_host = HostClientId::parse(&target.host_id).ok();
+                let (health, config_snippet, cli_command) = match parsed_host {
+                    Some(h) => {
+                        let cfg_path = home_base.join(h.default_relative_path());
+                        let health = inspect_host_config_health(h, &cfg_path);
+                        let (snippet, cli) = match snippet_cmd.as_deref() {
+                            Some(cmd) => {
+                                let (s, c) = render_host_config_snippet(h, cmd, &snippet_args);
+                                (Some(s), c)
+                            }
+                            None => (None, None),
+                        };
+                        (health, snippet, cli)
+                    }
+                    None => (
+                        mcp_gateway::HostConfigHealth {
+                            status: "not_installed".to_string(),
+                            configured_command: None,
+                            detail: None,
+                        },
+                        None,
+                        None,
+                    ),
+                };
+                let is_healthy = health.status == "healthy";
+                McpHostStatusDto {
+                    host_id: target.host_id,
+                    display_name: target.display_name,
+                    config_format: target.config_format,
+                    default_relative_path: target.default_relative_path,
+                    detected: target.detected,
+                    installed: is_healthy,
+                    latest_backup_id: latest_active.map(|b| b.id.clone()),
+                    latest_after_sha256: latest_active.map(|b| b.after_sha256.clone()),
+                    last_installed_at: latest_active.map(|b| b.created_at),
+                    health_status: Some(health.status),
+                    configured_command: health.configured_command,
+                    health_detail: health.detail,
+                    config_snippet,
+                    cli_command,
+                }
+            })
+            .collect()
+    })
+    .await
+    .unwrap_or_default();
 
-    let server_url = format!("http://{}:{}/api/v1/mcp/rpc", state.host, state.port);
+    let server_url = format!("http://{}:{}/mcp", state.host, state.port);
     ok_response(
         McpExternalActivityData {
             policies,
@@ -1677,14 +1978,270 @@ fn query_host_backups(
 
 async fn handle_mcp_streamable_get() -> Response {
     (
+        StatusCode::METHOD_NOT_ALLOWED,
+        [(header::ALLOW, "POST")],
+        axum::body::Body::empty(),
+    )
+        .into_response()
+}
+
+pub async fn handle_mcp_server_card(State(state): State<DaemonAppState>) -> Response {
+    (
         StatusCode::OK,
         Json(serde_json::json!({
-            "transport": "streamable-http",
-            "protocolVersion": mcp_gateway::MCP_PROTOCOL_VERSION,
-            "endpoint": "/mcp"
+            "name": "io.cowok/cowok-design",
+            "title": "Cowok Design Workbench",
+            "version": env!("CARGO_PKG_VERSION"),
+            "description": "Local-first Cognitive Progressive Design Workbench MCP server (dual-stack 2026-07-28 + 2025-11-25).",
+            "supportedProtocolVersions": SUPPORTED_PROTOCOL_VERSIONS,
+            "remotes": [
+                {
+                    "type": "streamable-http",
+                    "url": format!("http://{}:{}/mcp", state.host, state.port)
+                }
+            ],
+            "capabilities": {
+                "extensions": {
+                    MCP_UI_EXTENSION_ID: {
+                        "mimeTypes": [MCP_APP_MIME_TYPE]
+                    }
+                }
+            }
         })),
     )
         .into_response()
+}
+
+fn mcp_verify_semaphore() -> Arc<tokio::sync::Semaphore> {
+    static MCP_VERIFY_SEMAPHORE: OnceLock<Arc<tokio::sync::Semaphore>> = OnceLock::new();
+    Arc::clone(MCP_VERIFY_SEMAPHORE.get_or_init(|| Arc::new(tokio::sync::Semaphore::new(2))))
+}
+
+fn map_stdio_verify_error_code(code: &str) -> &'static str {
+    match code {
+        "STDIO_TIMEOUT" => "STDIO_TIMEOUT",
+        "STDIO_NOTIFICATION_FLOOD" => "STDIO_NOTIFICATION_FLOOD",
+        "INVALID_JSONRPC" => "STDIO_MALFORMED_JSONRPC",
+        "RESPONSE_TOO_LARGE" => "STDIO_RESPONSE_TOO_LARGE",
+        "STDIO_SPAWN_FAILED" | "STDIO_PIPE_ERROR" | "STDIO_WRITE_FAILED" | "STDIO_READ_FAILED"
+        | "STDIO_EOF" => "STDIO_PROCESS_ERROR",
+        _ => "STDIO_DISCOVERY_FAILED",
+    }
+}
+
+pub async fn handle_mcp_hosts_verify(
+    State(state): State<DaemonAppState>,
+    caller: Option<Extension<VerifiedLegacyIngress>>,
+    principal_ext: Option<Extension<FlowPrincipal>>,
+    headers: HeaderMap,
+) -> Response {
+    let request_id = extract_request_id(&headers);
+    let principal = match resolve_principal(
+        caller.as_ref().map(|e| &e.0),
+        principal_ext.as_ref().map(|e| &e.0),
+        &headers,
+        &request_id,
+    ) {
+        Ok(p) => p,
+        Err(resp) => return resp,
+    };
+    if let Err(resp) = require_write_role(principal, &request_id) {
+        return resp;
+    }
+
+    let Ok(permit) = mcp_verify_semaphore().try_acquire_owned() else {
+        return error_response(
+            StatusCode::TOO_MANY_REQUESTS,
+            "VERIFY_BUSY",
+            "Live MCP verification is already running; retry shortly.",
+            None,
+            None,
+            request_id,
+        );
+    };
+
+    let started = std::time::Instant::now();
+    let deadline = started + std::time::Duration::from_millis(3_000);
+    let Some(ws_root) = state
+        .registry
+        .pool()
+        .workspace_root()
+        .to_str()
+        .map(str::to_string)
+    else {
+        return error_response(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "INVALID_WORKSPACE",
+            "Workspace path is not valid UTF-8.",
+            None,
+            None,
+            request_id,
+        );
+    };
+    let verify_future = tokio::task::spawn_blocking(move || {
+        // Hold permit until binary resolution, blocking probe AND child cleanup finish.
+        let _permit = permit;
+        if std::time::Instant::now() >= deadline {
+            return (
+                None,
+                Err(mcp_gateway::outbound_client::OutboundMcpError::new(
+                    "STDIO_TIMEOUT",
+                    "Verification deadline expired before binary resolution.",
+                )),
+            );
+        }
+        let bin = match mcp_gateway::resolve_trusted_daemon_cli_binary() {
+            Ok(p) => p,
+            Err(_) => {
+                return (
+                    None,
+                    Err(mcp_gateway::outbound_client::OutboundMcpError::new(
+                        "CLI_BINARY_NOT_FOUND",
+                        "Trusted cowok-design CLI binary not found.",
+                    )),
+                );
+            }
+        };
+        if std::time::Instant::now() >= deadline {
+            return (
+                None,
+                Err(mcp_gateway::outbound_client::OutboundMcpError::new(
+                    "STDIO_TIMEOUT",
+                    "Verification deadline expired after binary resolution.",
+                )),
+            );
+        }
+        let Some(bin_str) = bin.to_str().map(str::to_string) else {
+            return (
+                None,
+                Err(mcp_gateway::outbound_client::OutboundMcpError::new(
+                    "CLI_BINARY_NOT_FOUND",
+                    "Resolved CLI binary path is not valid UTF-8.",
+                )),
+            );
+        };
+        let args = vec![
+            "mcp".to_string(),
+            "serve".to_string(),
+            "--workspace".to_string(),
+            ws_root,
+        ];
+        let env_allowlist = vec!["HOME".to_string(), "TMPDIR".to_string()];
+        // Pass exact validated `&Path` and shared `deadline` directly (no string round-trip).
+        let res =
+            mcp_gateway::stdio_stateless_discover_path_until(&bin, &args, &env_allowlist, deadline);
+        (Some(bin_str), res)
+    });
+    let verify_res = tokio::time::timeout(
+        deadline.saturating_duration_since(std::time::Instant::now()),
+        verify_future,
+    )
+    .await;
+
+    let latency_ms = started.elapsed().as_millis() as u64;
+    match verify_res {
+        Ok(Ok((bin_opt, Ok(val)))) => {
+            let pv = val
+                .get("protocolVersion")
+                .and_then(|v| v.as_str())
+                .map(str::to_string);
+            let supported = val
+                .get("supportedProtocolVersions")
+                .and_then(|v| v.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|x| x.as_str().map(str::to_string))
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            let raw_supported_len = val
+                .get("supportedProtocolVersions")
+                .and_then(|v| v.as_array())
+                .map(Vec::len)
+                .unwrap_or(0);
+            let exact_four_versions = supported.len() == SUPPORTED_PROTOCOL_VERSIONS.len()
+                && supported.len() == raw_supported_len
+                && SUPPORTED_PROTOCOL_VERSIONS
+                    .iter()
+                    .all(|req_v| supported.iter().filter(|s| s.as_str() == *req_v).count() == 1);
+            let valid_server_info = val
+                .get("serverInfo")
+                .and_then(|info| info.as_object())
+                .is_some_and(|info| {
+                    info.get("name")
+                        .and_then(|v| v.as_str())
+                        .is_some_and(|s| !s.trim().is_empty())
+                        && info
+                            .get("version")
+                            .and_then(|v| v.as_str())
+                            .is_some_and(|s| !s.trim().is_empty())
+                });
+            let valid_capabilities = val.get("capabilities").is_some_and(|c| c.is_object());
+            let valid_discovery = exact_four_versions
+                && valid_server_info
+                && valid_capabilities
+                && pv.as_deref() == Some(mcp_gateway::MCP_PROTOCOL_VERSION);
+            ok_response(
+                McpHostVerifyData {
+                    ok: valid_discovery,
+                    binary_path: bin_opt,
+                    protocol_version: if valid_discovery { pv } else { None },
+                    supported_protocol_versions: if valid_discovery {
+                        supported
+                    } else {
+                        Vec::new()
+                    },
+                    latency_ms,
+                    error: if valid_discovery {
+                        None
+                    } else {
+                        Some("DISCOVERY_INVALID_PROTOCOL".to_string())
+                    },
+                },
+                request_id,
+            )
+        }
+        Ok(Ok((bin_opt, Err(err)))) => ok_response(
+            McpHostVerifyData {
+                ok: false,
+                binary_path: bin_opt,
+                protocol_version: None,
+                supported_protocol_versions: Vec::new(),
+                latency_ms,
+                error: Some(
+                    if err.code == "CLI_BINARY_NOT_FOUND" {
+                        "CLI_BINARY_NOT_FOUND"
+                    } else {
+                        map_stdio_verify_error_code(err.code)
+                    }
+                    .to_string(),
+                ),
+            },
+            request_id,
+        ),
+        Ok(Err(_)) => ok_response(
+            McpHostVerifyData {
+                ok: false,
+                binary_path: None,
+                protocol_version: None,
+                supported_protocol_versions: Vec::new(),
+                latency_ms,
+                error: Some("VERIFY_TASK_FAILED".to_string()),
+            },
+            request_id,
+        ),
+        Err(_) => ok_response(
+            McpHostVerifyData {
+                ok: false,
+                binary_path: None,
+                protocol_version: None,
+                supported_protocol_versions: Vec::new(),
+                latency_ms,
+                error: Some("VERIFY_TIMEOUT".to_string()),
+            },
+            request_id,
+        ),
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -1995,6 +2552,7 @@ pub fn mcp_gateway_router() -> Router<DaemonAppState> {
         .route("/mcp", post(handle_mcp_rpc).get(handle_mcp_streamable_get))
         .route("/api/v1/mcp/rpc", post(handle_mcp_rpc))
         .route("/api/v1/mcp/install", post(handle_mcp_install))
+        .route("/api/v1/mcp/hosts/verify", post(handle_mcp_hosts_verify))
         .route("/api/v1/mcp/tools/toggle", post(handle_mcp_tools_toggle))
         .route(
             "/api/v1/mcp/external-activity",

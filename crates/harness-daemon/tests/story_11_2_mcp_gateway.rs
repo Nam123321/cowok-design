@@ -212,14 +212,18 @@ async fn it_11_2_03_install_and_rollback_host_config_via_daemon() {
     let merged: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(&cfg_path).unwrap()).unwrap();
     assert_eq!(merged["mcpServers"]["sibling"]["command"], "node");
-    let expected_cmd = std::env::current_exe()
-        .ok()
-        .and_then(|p| p.canonicalize().ok().or(Some(p)))
-        .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "cowok-design".to_string());
+    let expected_cmd = std::path::Path::new(env!("CARGO_BIN_EXE_cowok-design"))
+        .canonicalize()
+        .expect("canonical cowok-design bin")
+        .to_string_lossy()
+        .into_owned();
     assert_eq!(
         merged["mcpServers"]["cowok-design"]["command"],
         expected_cmd
+    );
+    assert_eq!(
+        merged["mcpServers"]["cowok-design"]["args"],
+        json!(["mcp", "serve"])
     );
 
     let (st_rb, rb_body) = send_json(

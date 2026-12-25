@@ -1,3 +1,78 @@
 schema_version: '2.0'
 domain: memory
-entries: []
+entries:
+- id: HEUR-CLI-INLINE-BYPASS
+  short_title: Encapsulate repeated ad-hoc inline CLI scripts or raw file mutations
+    into...
+  title: Encapsulate repeated ad-hoc inline CLI scripts or raw file mutations into...
+  domain: CLI
+  canonical_scope: L3_project_local
+  path: .iwish/memory/heuristics.jsonl
+  hub: QUALITY_AND_RELEASE.md
+  status: ACTIVE
+  summary: '[REACT_PATHOLOGY] Rule: Encapsulate repeated ad-hoc inline CLI scripts
+    or raw file mutations into first-class CLI commands.'
+  applies_when: src/iwish/cli.py
+  tags: []
+  token_estimate: 256
+  defines_anchors: []
+  links_to: []
+  linked_from: []
+  legacy_id: HEUR-75020c870c0b
+- id: HEUR-TEST-VERIFIER-PEEK
+  short_title: Enforce black-box verifier isolation (SENT-06-VERIFIER-SOURCE-PEEK);
+    work...
+  title: Enforce black-box verifier isolation (SENT-06-VERIFIER-SOURCE-PEEK); work...
+  domain: TEST
+  canonical_scope: L3_project_local
+  path: .iwish/memory/heuristics.jsonl
+  hub: QUALITY_AND_RELEASE.md
+  status: ACTIVE
+  summary: '[REACT_PATHOLOGY] Rule: Enforce black-box verifier isolation (SENT-06-VERIFIER-SOURCE-PEEK);
+    worker must not inspect internal test verifiers.'
+  applies_when: .iwish/sentinel-rules.yaml
+  tags: []
+  token_estimate: 269
+  defines_anchors: []
+  links_to: []
+  linked_from: []
+  legacy_id: HEUR-527e0d3216e6
+- id: LES-MCP-HANDLE-HOSTS-VERIFY-COMPUTES
+  short_title: handle-mcp-hosts-verify-computes-an-absolute-3s- during `FAIL_CLOSED_BLOC...
+  title: '[EPIC20-OMP-01] [EPIC20-OMP-01] handle-mcp-hosts-verify-computes-an-absolute-3s-
+    during `FAIL_CL'
+  domain: MCP
+  canonical_scope: L3_project_local
+  path: .iwish/memory/lessons-ledger.jsonl
+  hub: QUALITY_AND_RELEASE.md
+  status: ACTIVE
+  summary: '[EPIC20-OMP-01] Falsified Premise: [EPIC20-OMP-01] handle-mcp-hosts-verify-computes-an-absolute-3s-
+    during `FAIL_CLOSED_BLOCK` verdict | Rule: Prevent: handle_mcp_hosts_verify computes
+    an absolute 3s deadline, but stdio_stateless_discover starts a new deadline inside
+    spawn_blocking (queue delay, process spawn, and .clamp(100, ...) floor can exceed
+    3s'
+  applies_when: src/**, specs/**
+  tags: []
+  token_estimate: 377
+  defines_anchors: []
+  links_to: []
+  linked_from: []
+  legacy_id: LES-dbde3285bb
+- id: LES-GEN-14-ATTESTATION-MISSING-01
+  short_title: adp-14-attestation-missing-0-14-missing-adp-01-a during `FAIL_CLOSED_BLOC...
+  title: '[ADP-14-ATTESTATION-INCOMPLETE] [ADP-14-ATTESTATION-INCOMPLETE] adp-14-attestation-missing-0-14-missing-adp-01-a'
+  domain: GEN
+  canonical_scope: L3_project_local
+  path: .iwish/memory/lessons-ledger.jsonl
+  hub: QUALITY_AND_RELEASE.md
+  status: ACTIVE
+  summary: '[ADP-14-ATTESTATION-INCOMPLETE] Falsified Premise: [ADP-14-ATTESTATION-INCOMPLETE]
+    adp-14-attestation-missing-0-14-missing-adp-01-a during `FAIL_CLOSED_BLOCK` verdict
+    | Rule: Prevent: ADP-14 attestation MISSING (0/14): missing=[ADP-01,ADP-02,ADP-03,ADP-04,ADP-05]'
+  applies_when: src/**, specs/**
+  tags: []
+  token_estimate: 297
+  defines_anchors: []
+  links_to: []
+  linked_from: []
+  legacy_id: LES-2f0020a409

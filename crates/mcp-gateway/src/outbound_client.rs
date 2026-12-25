@@ -1,6 +1,7 @@
 // @story 19.4
 // @implements AC-01, AC-02 (Pure Outbound External MCP Client: Strict Config Validation, Schema Poisoning Sanitization, IDPI Nonce Framing, Bounded JSON-RPC 2.0 & Isolated Stdio Transport)
 use std::io::{BufRead, BufReader, Read, Write};
+use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::thread;
@@ -679,14 +680,36 @@ pub fn wrap_external_mcp_output_with_nonce(server_id: &str, content: &str, nonce
     )
 }
 
-/// Builds a bounded MCP `initialize` JSON-RPC 2.0 request.
+/// Builds a stateless MCP `2026-07-28` `server/discover` JSON-RPC 2.0 request.
+pub fn build_server_discover_request(id: u64) -> Value {
+    json!({
+        "jsonrpc": JSONRPC_VERSION,
+        "id": id,
+        "method": "server/discover",
+        "params": {
+            "_meta": {
+                "io.modelcontextprotocol/protocolVersion": MCP_PROTOCOL_VERSION,
+                "io.modelcontextprotocol/clientInfo": {
+                    "name": "cowok-design",
+                    "version": env!("CARGO_PKG_VERSION"),
+                },
+                "io.modelcontextprotocol/clientCapabilities": {}
+            }
+        }
+    })
+}
+
+/// Legacy stateful MCP protocol versions compatible with `initialize` + `notifications/initialized`.
+pub const LEGACY_PROTOCOL_VERSIONS: &[&str] = &["2025-11-25", "2025-06-18", "2024-11-05"];
+
+/// Builds a bounded legacy MCP `initialize` JSON-RPC 2.0 request.
 pub fn build_initialize_request(id: u64) -> Value {
     json!({
         "jsonrpc": JSONRPC_VERSION,
         "id": id,
         "method": "initialize",
         "params": {
-            "protocolVersion": MCP_PROTOCOL_VERSION,
+            "protocolVersion": LEGACY_PROTOCOL_VERSIONS[0],
             "capabilities": {},
             "clientInfo": {
                 "name": "cowok-design",
@@ -893,17 +916,20 @@ fn read_line_capped<R: BufRead>(
     }
 }
 
-fn spawn_isolated_stdio_child(
-    binding: &ExternalMcpServerBinding,
+fn spawn_isolated_stdio_child_path(
+    executable: &Path,
+    server_id: &str,
+    args: &[String],
+    env_allowlist: &[String],
 ) -> Result<ChildProcessGroupGuard, OutboundMcpError> {
-    let mut cmd = Command::new(binding.command_or_url.trim());
-    cmd.args(&binding.args)
+    let mut cmd = Command::new(executable);
+    cmd.args(args)
         .env_clear()
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
 
-    for key in &binding.env_allowlist {
+    for key in env_allowlist {
         if let Some(val) = std::env::var_os(key) {
             cmd.env(key, val);
         }
@@ -918,13 +944,21 @@ fn spawn_isolated_stdio_child(
     let child = cmd.spawn().map_err(|e| {
         OutboundMcpError::new(
             "STDIO_SPAWN_FAILED",
-            format!(
-                "Failed to spawn stdio MCP server '{}': {e}",
-                binding.server_id
-            ),
+            format!("Failed to spawn stdio MCP server '{server_id}': {e}"),
         )
     })?;
     Ok(ChildProcessGroupGuard::new(child))
+}
+
+fn spawn_isolated_stdio_child(
+    binding: &ExternalMcpServerBinding,
+) -> Result<ChildProcessGroupGuard, OutboundMcpError> {
+    spawn_isolated_stdio_child_path(
+        Path::new(binding.command_or_url.trim()),
+        &binding.server_id,
+        &binding.args,
+        &binding.env_allowlist,
+    )
 }
 
 fn write_jsonrpc_line(
@@ -950,6 +984,40 @@ fn write_jsonrpc_line(
             format!("Failed flushing stdio MCP server stdin: {e}"),
         )
     })
+}
+
+fn write_jsonrpc_line_until(
+    mut stdin: std::process::ChildStdin,
+    payload: Value,
+    deadline: Instant,
+) -> Result<std::process::ChildStdin, OutboundMcpError> {
+    if Instant::now() >= deadline {
+        return Err(OutboundMcpError::new(
+            "STDIO_TIMEOUT",
+            "Verification deadline expired before writing request.",
+        ));
+    }
+    let (tx, rx) = mpsc::sync_channel::<Result<std::process::ChildStdin, OutboundMcpError>>(1);
+    thread::spawn(move || {
+        let res = write_jsonrpc_line(&mut stdin, &payload).map(|()| stdin);
+        let _ = tx.send(res);
+    });
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    match rx.recv_timeout(remaining) {
+        Ok(res) => {
+            if Instant::now() >= deadline {
+                return Err(OutboundMcpError::new(
+                    "STDIO_TIMEOUT",
+                    "Verification deadline expired after write completion.",
+                ));
+            }
+            res
+        }
+        Err(_) => Err(OutboundMcpError::new(
+            "STDIO_TIMEOUT",
+            "Stdio MCP server timed out while writing request.",
+        )),
+    }
 }
 
 fn wait_for_response_id(
@@ -1085,7 +1153,20 @@ pub fn stdio_jsonrpc_exchange(
 
     let init_req = build_initialize_request(1);
     write_jsonrpc_line(&mut stdin, &init_req)?;
-    let _init_res = wait_for_response_id(&rx, 1, deadline)?;
+    let init_res = wait_for_response_id(&rx, 1, deadline)?;
+    let init_ver_ok = init_res
+        .get("protocolVersion")
+        .and_then(Value::as_str)
+        .is_some_and(|v| LEGACY_PROTOCOL_VERSIONS.contains(&v));
+    if !init_ver_ok {
+        drop(rx);
+        drop(stdin);
+        guard.shutdown();
+        return Err(OutboundMcpError::new(
+            "UNSUPPORTED_PROTOCOL_VERSION",
+            "Stdio MCP server returned an unsupported protocolVersion during initialize.",
+        ));
+    }
 
     let initialized = build_initialized_notification();
     write_jsonrpc_line(&mut stdin, &initialized)?;
@@ -1097,6 +1178,132 @@ pub fn stdio_jsonrpc_exchange(
     drop(stdin);
     guard.shutdown();
     Ok(res)
+}
+
+/// Probes an isolated `stdio` MCP server using the exact validated `executable` path and a
+/// shared absolute `deadline` (refusing to spawn or write once expired).
+pub fn stdio_stateless_discover_path_until(
+    executable: &Path,
+    args: &[String],
+    env_allowlist: &[String],
+    deadline: Instant,
+) -> Result<Value, OutboundMcpError> {
+    if args.len() > MAX_STDIO_ARGS {
+        return Err(OutboundMcpError::new(
+            "TOO_MANY_ARGS",
+            format!("Stdio server args exceeded {MAX_STDIO_ARGS} entries."),
+        ));
+    }
+    if env_allowlist.len() > MAX_ENV_ALLOWLIST {
+        return Err(OutboundMcpError::new(
+            "TOO_MANY_ENV_VARS",
+            format!("env_allowlist exceeded {MAX_ENV_ALLOWLIST} entries."),
+        ));
+    }
+    for key in env_allowlist {
+        if !is_valid_env_var_name(key) {
+            return Err(OutboundMcpError::new(
+                "INVALID_ENV_KEY",
+                format!("Invalid environment variable name '{key}'."),
+            ));
+        }
+        if FORBIDDEN_ENV_KEYS
+            .iter()
+            .any(|banned| banned.eq_ignore_ascii_case(key))
+        {
+            return Err(OutboundMcpError::new(
+                "FORBIDDEN_ENV_KEY",
+                format!("Dynamic linker environment variable '{key}' is forbidden."),
+            ));
+        }
+    }
+    if Instant::now() >= deadline {
+        return Err(OutboundMcpError::new(
+            "STDIO_TIMEOUT",
+            "Verification deadline expired before child spawn.",
+        ));
+    }
+
+    let mut guard =
+        spawn_isolated_stdio_child_path(executable, "cowok-self-verify", args, env_allowlist)?;
+    if Instant::now() >= deadline {
+        guard.shutdown();
+        return Err(OutboundMcpError::new(
+            "STDIO_TIMEOUT",
+            "Verification deadline expired after child spawn.",
+        ));
+    }
+    let Some(stdin) = guard.take_stdin() else {
+        return Err(OutboundMcpError::new(
+            "STDIO_PIPE_ERROR",
+            "Failed to open stdin pipe to stdio MCP server.",
+        ));
+    };
+    let Some(stdout) = guard.take_stdout() else {
+        return Err(OutboundMcpError::new(
+            "STDIO_PIPE_ERROR",
+            "Failed to open stdout pipe from stdio MCP server.",
+        ));
+    };
+
+    let (tx, rx) = mpsc::sync_channel::<StdioLineEvent>(STDIO_LINE_CHANNEL_CAPACITY);
+    thread::spawn(move || {
+        let mut reader = BufReader::new(stdout);
+        loop {
+            match read_line_capped(&mut reader, MAX_MCP_RESPONSE_BYTES) {
+                Ok(Some(line)) => {
+                    if tx.send(StdioLineEvent::Line(line)).is_err() {
+                        break;
+                    }
+                }
+                Ok(None) => {
+                    let _ = tx.send(StdioLineEvent::Eof);
+                    break;
+                }
+                Err(ev) => {
+                    let _ = tx.send(ev);
+                    break;
+                }
+            }
+        }
+    });
+
+    let discover_req = build_server_discover_request(1);
+    let stdin = match write_jsonrpc_line_until(stdin, discover_req, deadline) {
+        Ok(s) => s,
+        Err(err) => {
+            drop(rx);
+            guard.shutdown();
+            return Err(err);
+        }
+    };
+    let res = wait_for_response_id(&rx, 1, deadline)?;
+
+    drop(rx);
+    drop(stdin);
+    guard.shutdown();
+    Ok(res)
+}
+
+/// Probes an isolated `stdio` MCP server using stateless `2026-07-28` `server/discover` directly
+/// (no legacy `initialize` handshake required).
+pub fn stdio_stateless_discover(
+    binding: &ExternalMcpServerBinding,
+) -> Result<Value, OutboundMcpError> {
+    if binding.transport != ExternalMcpTransport::Stdio {
+        return Err(OutboundMcpError::new(
+            "INVALID_TRANSPORT",
+            "stdio_stateless_discover requires ExternalMcpTransport::Stdio.",
+        ));
+    }
+    validate_external_server_binding(binding)?;
+    let deadline = Instant::now() + Duration::from_millis(binding.timeout_ms);
+    stdio_stateless_discover_path_until(
+        Path::new(binding.command_or_url.trim()),
+        &binding.args,
+        &binding.env_allowlist,
+        deadline,
+    )
 }
 
 /// Discovers and sanitizes tools from an isolated `stdio` MCP server.

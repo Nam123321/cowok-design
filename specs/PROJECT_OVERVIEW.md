@@ -6,7 +6,7 @@ hub: "ARCHITECTURE.md"
 status: "ACTIVE"
 defines_anchors:
   - "[@spoke:project-overview]"
-summary: "Executive cross-hub overview covering positioning, 5 Constitutional Laws, 12-crate Rust + React 19 topology, data/AI/security contracts, and EPIC-01..EPIC-19 roadmap"
+summary: "Executive cross-hub overview covering positioning, 5 Constitutional Laws, 12-crate Rust + React 19 topology, data/AI/security contracts, and EPIC-01..EPIC-20 roadmap"
 applies_when: "Onboarding to cowok-design, compiling viz-spec workbenches, or reviewing end-to-end SSOT alignment"
 tags: ["overview", "positioning", "architecture", "security", "roadmap"]
 links_to:
@@ -43,11 +43,8 @@ Full verbatim text preserved at [project-agents-constitution.md](../.iwish/refer
   - **`superadmin` Portal (`src/portals/superadmin/SuperAdminPortalApp.tsx`, `SuperAdminShell`):** Plane 2 only, stripped in public releases.
 - **Database:** Rust `rusqlite` SQLite WAL (`57` migrations, latest `V57__epic18_wave3_byos_threads_and_fts5_rag.sql`), mirrored read-only by `124` Prisma models in `prisma/schema.prisma`.
 
-## 4. Roadmap Summary (`19` Epics, `56` Atomic FRs, `0` Orphans)
-- **Completed Baseline (`EPIC-01`..`EPIC-18`):** 18 epics across `VS-01`..`VS-07` (`76` legacy stories archived read-only under `_iwish-output/`).
-- **Active Next Epic (`EPIC-19`, `status: draft`):** `STORY-19.1`..`STORY-19.5` under `specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-19/`:
-  1. `STORY-19.1`: `cowok_web_research` (SSRF DNS-pinned + IDPI + opt-in Settings toggle)
-  2. `STORY-19.2`: Parallel multi-tool ReAct loop + dynamic round budget + JIT `ask_user` cards
-  3. `STORY-19.3`: Project-jailed `cowok_workspace_files` + real `agy` 1.6.1 `provider_actual` telemetry
-  4. `STORY-19.4`: Outbound external MCP client + headless `cowok_visual_verify`
-  5. `STORY-19.5`: Fail-closed OS/container sandbox runtime (`R2`/`R3`)
+## 4. Roadmap Summary (`20` Epics, `56` Atomic FRs, `0` Orphans)
+- **Completed Baseline (`EPIC-01`..`EPIC-19`):** 19 epics across `VS-01`..`VS-07` (`76` legacy stories archived read-only under `_iwish-output/`, plus completed `EPIC-19` under `specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-19/`).
+- **Active Epic (`EPIC-20`, `status: in_progress`):** `STORY-20.1`..`STORY-20.2` under `specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-20/`:
+  1. `STORY-20.1`: Zero-fail local MCP binary resolver, JSON-RPC 2.0 notification silence/`202 Accepted`, dynamic workspace resolution
+  2. `STORY-20.2`: MCP `2026-07-28` dual-stack stateless core, SEP-1865 Apps (`ui://`), SEP-2127 Server Card, disk-verified host health & live verify UI

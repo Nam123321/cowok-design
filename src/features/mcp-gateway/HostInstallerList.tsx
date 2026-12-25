@@ -1,6 +1,6 @@
 // @story 11.2
 // @implements AC-03, AC-04 (1-Click External Host MCP Installer Card Grid [5.20] with Safe Backup & 1-Click Rollback)
-import React from "react";
+import React, { useState } from "react";
 import { BrandIcon } from "../../components/ui/BrandIcon";
 import { useTranslation } from "../../hooks/useTranslation";
 import type { McpHostId, McpHostStatusDto } from "../../lib/validations/mcp-gateway";
@@ -13,9 +13,11 @@ export interface HostInstallerListProps {
   hosts: McpHostStatusDto[];
   serverUrl?: string;
   busyHostId: McpHostId | null;
+  verifyingRuntime?: boolean;
   loading: boolean;
   onInstall: (hostId: McpHostId) => void;
   onRollback: (hostId: McpHostId, backupId?: string) => void;
+  onVerifyRuntime?: () => void;
 }
 
 const CARD_STYLE: React.CSSProperties = {
@@ -54,6 +56,17 @@ const IDLE_BADGE_STYLE: React.CSSProperties = {
   flexShrink: 0,
 };
 
+const BROKEN_BADGE_STYLE: React.CSSProperties = {
+  fontSize: "10px",
+  fontWeight: FONT_WEIGHT_SEMIBOLD,
+  padding: "2px 7px",
+  borderRadius: "var(--radius-pill)",
+  backgroundColor: "var(--state-warning-soft, rgba(217, 119, 6, 0.12))",
+  color: "var(--state-warning, #b45309)",
+  border: "1px solid var(--state-warning, #d97706)",
+  flexShrink: 0,
+};
+
 const HostCardActions: React.FC<{
   host: McpHostStatusDto;
   busy: boolean;
@@ -61,7 +74,17 @@ const HostCardActions: React.FC<{
   onRollback: (hostId: McpHostId, backupId?: string) => void;
 }> = ({ host, busy, onInstall, onRollback }) => {
   const { t } = useTranslation();
+  const [copied, setCopied] = useState(false);
   const cursor = busy ? "wait" : "pointer";
+  const handleCopy = () => {
+    if (!host.configSnippet) return;
+    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(host.configSnippet).then(() => {
+        setCopied(true);
+        window.setTimeout(() => setCopied(false), 1500);
+      });
+    }
+  };
   return (
     <div style={{ display: "flex", alignItems: "center", gap: "6px", marginTop: "2px" }}>
       <button
@@ -86,6 +109,31 @@ const HostCardActions: React.FC<{
           ? t("mcpGateway.reinstallHostBtn", "Cài lại")
           : t("mcpGateway.installHostBtn", "Cài đặt")}
       </button>
+      {host.configSnippet && (
+        <button
+          type="button"
+          className="cowok-btn"
+          data-testid={`mcp-copy-btn-${host.hostId}`}
+          title={host.cliCommand ?? t("mcpGateway.copyConfigTitle", "Sao chép cấu hình MCP")}
+          onClick={handleCopy}
+          style={{
+            padding: "5px 8px",
+            fontSize: "10px",
+            fontWeight: FONT_WEIGHT_SEMIBOLD,
+            borderRadius: "var(--radius-xs)",
+            border: "1px solid var(--border-default)",
+            backgroundColor: "var(--bg-subtle)",
+            color: "var(--text-primary)",
+            cursor: "pointer",
+            display: "inline-flex",
+            alignItems: "center",
+            gap: "4px",
+          }}
+        >
+          <BrandIcon name="copy" size={SMALL_ICON_SIZE} color="currentColor" />
+          <span>{copied ? t("mcpGateway.copiedBtn", "Đã chép") : t("mcpGateway.copyBtn", "Copy")}</span>
+        </button>
+      )}
       {host.latestBackupId && (
         <button
           type="button"
@@ -122,6 +170,7 @@ const HostInstallerCard: React.FC<{
   onRollback: (hostId: McpHostId, backupId?: string) => void;
 }> = ({ host, busy, onInstall, onRollback }) => {
   const { t } = useTranslation();
+  const isBroken = host.healthStatus === "broken_binary" || host.healthStatus === "malformed";
   return (
     <div data-testid={`mcp-host-card-${host.hostId}`} style={CARD_STYLE}>
       <div style={{ display: "flex", flexDirection: "column", gap: "6px", minWidth: 0 }}>
@@ -132,7 +181,15 @@ const HostInstallerCard: React.FC<{
               {host.displayName}
             </span>
           </div>
-          {host.installed ? (
+          {isBroken ? (
+            <span
+              data-testid={`mcp-status-pill-${host.hostId}`}
+              title={host.healthDetail ?? undefined}
+              style={BROKEN_BADGE_STYLE}
+            >
+              {t("mcpGateway.hostBrokenBadge", "Lỗi cấu hình")}
+            </span>
+          ) : host.installed ? (
             <span data-testid={`mcp-status-pill-${host.hostId}`} style={CONNECTED_BADGE_STYLE}>
               <BrandIcon name="check-circle" size={SMALL_ICON_SIZE} color="var(--state-success)" />
               <span>{t("mcpGateway.hostConnectedBadge", "Đã kết nối")}</span>
@@ -152,9 +209,11 @@ const HostInstallerCard: React.FC<{
 export const HostInstallerList: React.FC<HostInstallerListProps> = ({
   hosts,
   busyHostId,
+  verifyingRuntime = false,
   loading,
   onInstall,
   onRollback,
+  onVerifyRuntime,
 }) => {
   const { t } = useTranslation();
   return (
@@ -170,6 +229,29 @@ export const HostInstallerList: React.FC<HostInstallerListProps> = ({
             {t("mcpGateway.hostInstallerTitle", "Kết nối nhanh với Ứng dụng AI trên máy")}
           </span>
         </div>
+        {onVerifyRuntime && (
+          <button
+            type="button"
+            className="cowok-btn cowok-btn-secondary"
+            data-testid="mcp-verify-runtime-btn"
+            disabled={verifyingRuntime}
+            onClick={onVerifyRuntime}
+            style={{
+              padding: "4px 10px",
+              fontSize: "10.5px",
+              fontWeight: FONT_WEIGHT_SEMIBOLD,
+              borderRadius: "var(--radius-xs)",
+              border: "1px solid var(--border-default)",
+              backgroundColor: "var(--bg-subtle)",
+              color: "var(--text-primary)",
+              cursor: verifyingRuntime ? "wait" : "pointer",
+            }}
+          >
+            {verifyingRuntime
+              ? t("mcpGateway.verifyingBtn", "Đang kiểm tra...")
+              : t("mcpGateway.verifyRuntimeBtn", "Kiểm tra kết nối")}
+          </button>
+        )}
       </div>
       {loading && hosts.length === 0 ? (
         <div style={{ fontSize: "11px", color: "var(--text-muted)", padding: "8px" }}>

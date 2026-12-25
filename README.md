@@ -93,7 +93,7 @@ cargo test -p harness-daemon --features cloud-control-plane
 ## 🧭 I-Wish 2.0 Live Architecture & SSOT Dashboard
 
 - **Mode:** `brownfield` | **Tech Stack:** TypeScript, React 19, Vite 8, Rust, SQLite WAL (rusqlite) / Prisma Mirror | **Portals:** `app` (cowok-design Workbench), `superadmin` (Cloud Control Plane & SuperAdmin Portal)
-- **Context Discovery Index:** [specs/index.yaml](specs/index.yaml) (`60` specs, `226` semantic anchors)
+- **Context Discovery Index:** [specs/index.yaml](specs/index.yaml) (`68` specs, `234` semantic anchors)
 - **Interactive Workbenches:**
   - 🖥️ `specs/architecture/visuals/architecture-phasing-simulator.html` (`NOT_GENERATED`)
   - 🎨 `specs/design/visuals/design-system-and-portals.html` (`NOT_GENERATED`)

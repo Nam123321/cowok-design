@@ -40,17 +40,17 @@ flowchart TD
     FlowGraph["crates/flow-graph (2D SVG Bezier DAG · Cycle Guard · Atomic Drafts)"]
     HtmlForge["crates/html-forge (Live HTML Forge · Fixtures · Export Bundler)"]
     PresCms["crates/presentation-cms (Dual-Pane 16:9 CMS · lol_html + html5ever)"]
-    McpGw["crates/mcp-gateway (Universal Open MCP 2025-11-25 stdio & HTTP/SSE)"]
+    McpGw["crates/mcp-gateway (Universal Open MCP 2026-07-28 Dual-Stack stdio & Streamable HTTP)"]
   end
 
   subgraph L4["4. Independent Verification & Visual QC"]
     Eval["Sealed Anti-Goodhart Eval (tests/eval/sealed/, chmod 444)"]
-    Cdp["Pooled 1-Chromium CDP Visual QC (R01..R54) + Planned cowok_visual_verify (EPIC-19)"]
+    Cdp["Pooled 1-Chromium CDP Visual QC (R01..R54) + cowok_visual_verify (EPIC-19)"]
   end
 
   subgraph L5["5. External Ecosystem & Runtime Isolation"]
-    Hosts["External Hosts (Cowok.ai, Claude Code, Codex, Antigravity, Cursor)"]
-    Sandbox["Planned OS/Container Sandbox R2/R3 (Seatbelt / bwrap / OCI — STORY-19.5)"]
+    Hosts["External Hosts (Cowok.ai, Claude Code/Desktop, Codex, Antigravity, Cursor, Windsurf)"]
+    Sandbox["OS/Container Sandbox R2/R3 (Seatbelt / bwrap / OCI — EPIC-19)"]
   end
 
   AppPortal --> Bff --> Daemon

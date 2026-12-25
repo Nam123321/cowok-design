@@ -954,9 +954,8 @@ entries:
   - mcp
   - sandbox
   - telemetry
-  token_estimate: 2096
-  defines_anchors:
-  - '[@epic:EPIC-19]'
+  token_estimate: 2076
+  defines_anchors: []
   references_anchors:
   - '[@epic:EPIC-08]'
   - '[@epic:EPIC-09]'
@@ -972,6 +971,7 @@ entries:
   - '[@pattern:jit-permission-card]'
   - '[@hub:ROADMAP]'
   - '[@hub:PRODUCT]'
+  - '[@epic:EPIC-19]'
   links_to:
   - '[@hub:ROADMAP]'
   - '[@hub:PRODUCT]'
@@ -987,12 +987,123 @@ entries:
   - '[@api:epic19-workspace-files]'
   - '[@api:epic19-visual-verify]'
   - '[@pattern:jit-permission-card]'
+  - '[@epic:EPIC-19]'
+  linked_from: []
+  readme_status: USER_CONFIRMED
+- id: STORY-20.1
+  title: Zero-Fail Local MCP Installer, Notification Compliance & Dynamic Workspace
+    Resolution
+  path: specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-20/STORY-20.1/story.md
+  hub: ROADMAP.md
+  status: ACTIVE
+  task_status: completed
+  summary: Close GAP-01 (safe cowok-design binary resolver), GAP-02 (JSON-RPC 2.0
+    notification silence on stdio & 202 Accepted on HTTP), and GAP-03 (dynamic workspace
+    resolution without hardcoded global --workspace).
+  applies_when: Implementing or reviewing STORY-20.1
+  apply_to_globs:
+  - specs/epics/**
+  - specs/roadmap/**
+  tags:
+  - story
+  - STORY-20.1
+  - EPIC-20
+  - mcp
+  - stdio
+  - installer
+  token_estimate: 814
+  defines_anchors:
+  - '[@story:STORY-20.1]'
+  references_anchors:
+  - '[@epic:EPIC-20]'
+  links_to:
+  - '[@epic:EPIC-20]'
+  linked_from: []
+  readme_status: USER_CONFIRMED
+- id: STORY-20.2
+  title: MCP 2026-07-28 Dual-Stack Stateless Core, SEP-1865 MCP Apps, Server Card
+    & Live Host Management UX
+  path: specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-20/STORY-20.2/story.md
+  hub: ROADMAP.md
+  status: ACTIVE
+  task_status: completed
+  summary: Close GAP-04 (2026-07-28 stateless core dual-stack, server/discover, Mcp-Method/Mcp-Name,
+    Origin guard, SEP-2127 Server Card), GAP-05 (SEP-1865 text/html;profile=mcp-app
+    + AppBridge), and GAP-06 (Claude Desktop & Windsurf targets, disk-verified health
+    badges, Copy Config, and live Verify endpoint/UI).
+  applies_when: Implementing or reviewing STORY-20.2
+  apply_to_globs:
+  - specs/epics/**
+  - specs/roadmap/**
+  tags:
+  - story
+  - STORY-20.2
+  - EPIC-20
+  - mcp-2026
+  - sep-1865
+  - sep-2127
+  - ui
+  token_estimate: 1408
+  defines_anchors:
+  - '[@story:STORY-20.2]'
+  references_anchors:
+  - '[@epic:EPIC-20]'
+  - '[@api:epic20-server-card]'
+  - '[@api:epic20-hosts-verify]'
+  links_to:
+  - '[@epic:EPIC-20]'
+  - '[@api:epic20-server-card]'
+  - '[@api:epic20-hosts-verify]'
+  linked_from: []
+  readme_status: USER_CONFIRMED
+- id: EPIC-20
+  title: MCP 2026-07-28 Dual-Stack Stateless Core, SEP-1865 Apps & Zero-Fail Local
+    Onboarding
+  path: specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-20/epic.md
+  hub: ROADMAP.md
+  status: ACTIVE
+  task_status: completed
+  summary: 'Close GAP-01..GAP-06 identified by the 2026 MCP /radar audit: safe cowok-design
+    binary resolution, JSON-RPC 2.0 notification silence/202, dynamic workspace resolution,
+    dual-stack 2026-07-28 stateless core (server/discover, Mcp-Method/Mcp-Name, Origin
+    guard, SEP-2127 Server Card), SEP-1865 MCP Apps (text/html;profile=mcp-app + AppBridge),
+    and disk-verified Host Installer UX (Claude Desktop, Windsurf, Copy Snippet, Live
+    Verify).'
+  applies_when: Working on EPIC-20 or child stories STORY-20.1 through STORY-20.2
+  apply_to_globs:
+  - specs/epics/**
+  - specs/roadmap/**
+  tags:
+  - epic
+  - EPIC-20
+  - VS-05
+  - mcp
+  - mcp-2026
+  - sep-1865
+  - sep-2127
+  - onboarding
+  token_estimate: 998
+  defines_anchors:
+  - '[@epic:EPIC-20]'
+  references_anchors:
+  - '[@epic:EPIC-11]'
+  - '[@epic:EPIC-19]'
+  - '[@entity:McpToolPolicy]'
+  - '[@api:epic20-server-card]'
+  - '[@api:epic20-hosts-verify]'
+  - '[@hub:ROADMAP]'
+  - '[@hub:PRODUCT]'
+  links_to:
+  - '[@hub:ROADMAP]'
+  - '[@hub:PRODUCT]'
+  - '[@epic:EPIC-11]'
+  - '[@epic:EPIC-19]'
+  - '[@entity:McpToolPolicy]'
+  - '[@api:epic20-server-card]'
+  - '[@api:epic20-hosts-verify]'
   linked_from:
-  - specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-19/STORY-19.1/story.md
-  - specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-19/STORY-19.2/story.md
-  - specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-19/STORY-19.3/story.md
-  - specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-19/STORY-19.4/story.md
-  - specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-19/STORY-19.5/story.md
+  - specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-20/STORY-20.1/story.md
+  - specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-20/STORY-20.2/story.md
   readme_status: USER_CONFIRMED
 - id: EPIC-13
   title: Sealed Anti-Goodhart Benchmark Runner & 25-Case /simulate-user Suite
@@ -1084,17 +1195,17 @@ entries:
   hub: ROADMAP.md
   status: ACTIVE
   task_status: completed
-  summary: 7 Value Streams, 19 Epics (EPIC-01..EPIC-18 completed baseline + EPIC-19
-    active draft), 100% FR-01..FR-56 coverage, zero DAG cycles
+  summary: 7 Value Streams, 20 completed Epics (EPIC-01..EPIC-20), 100% FR-01..FR-56
+    coverage, zero DAG cycles
   applies_when: Sequencing epics, checking Tarjan/Kahn acyclicity, running iwish impact,
-    or preparing EPIC-19 sprints
+    or reviewing completed EPIC-19..EPIC-20 DAG
   apply_to_globs:
   - specs/epics/**
   - specs/roadmap/**
   tags:
   - roadmap
   - epic-dependency-dag
-  token_estimate: 4063
+  token_estimate: 4201
   defines_anchors:
   - '[@entity:ProjectSpec]'
   - '[@entity:SpecRevision]'
@@ -1163,6 +1274,7 @@ entries:
   - '[@entity:SessionCompactionAnchor]'
   - '[@entity:SessionProviderThread]'
   - '[@epic:EPIC-18]'
+  - '[@epic:EPIC-19]'
   references_anchors:
   - '[@entity:Project]'
   - '[@entity:FlowNode]'
@@ -1203,7 +1315,13 @@ entries:
   - specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-11/epic.md
   - specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-12/epic.md
   - specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-18/epic.md
+  - specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-19/STORY-19.1/story.md
+  - specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-19/STORY-19.2/story.md
+  - specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-19/STORY-19.3/story.md
+  - specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-19/STORY-19.4/story.md
+  - specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-19/STORY-19.5/story.md
   - specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-19/epic.md
+  - specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-20/epic.md
   - specs/epics/VS-06-release-certification/EPIC-13/epic.md
   - specs/epics/VS-07-cloud-control-plane-superadmin/EPIC-14/epic.md
 - id: spoke:legacy-spec-disposition

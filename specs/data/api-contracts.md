@@ -12,7 +12,9 @@ defines_anchors:
   - "[@api:epic19-permission-decision]"
   - "[@api:epic19-workspace-files]"
   - "[@api:epic19-visual-verify]"
-summary: "Catalog of 75 Axum route modules, MCP JSON-RPC 2.0 gateway, and planned EPIC-19 contracts"
+  - "[@api:epic20-server-card]"
+  - "[@api:epic20-hosts-verify]"
+summary: "Catalog of 75 Axum route modules, MCP 2026-07-28 dual-stack gateway, delivered EPIC-19 contracts, and EPIC-20 contracts"
 applies_when: "Adding, modifying, or calling backend endpoints, Vite BFF routes, or MCP tools"
 tags: ["api", "rest", "sse", "mcp", "routes"]
 links_to:
@@ -32,13 +34,18 @@ links_to:
   - **QC, Eval, Telemetry & Plane 2:** `visual_qc.rs`, `eval_certification.rs`, `harness_telemetry.rs`, `support_telemetry.rs`, `telemetry_pii.rs`, plus `#[cfg(feature = "cloud-control-plane")]`-gated `cloud_admin*.rs` & `distribution_ops*.rs`.
 
 ## 2. Universal Open MCP Gateway (`[@api:mcp-universal-gateway]`)
-- Protocol versions: `2025-11-25`, `2025-06-18`, `2024-11-05` (`crates/mcp-gateway/src/catalog.rs`).
-- Transports: `stdio` and `Streamable HTTP/SSE`.
+- Protocol versions: Dual-Stack `2026-07-28` (stateless-first core), `2025-11-25`, `2025-06-18`, `2024-11-05` (`crates/mcp-gateway/src/catalog.rs`).
+- Transports: `stdio` (0-byte silence on JSON-RPC 2.0 notifications) and `Streamable HTTP` (`POST /mcp`, `202 Accepted` on notifications, loopback `Origin` guard, `Mcp-Method`/`Mcp-Name` `-32020 HeaderMismatch`).
+- Discovery & Apps: `server/discover`, `roots/list`, SEP-1865 `ui://cowok-design/brief-and-preview.html` (`text/html;profile=mcp-app`, CSP + `AppBridge`, `_meta.ui.resourceUri`).
 - Permission tiers: `READ_ONLY`, `AGENT_FACING`, `AGENT_PROPOSE_ONLY`, `HUMAN_ONLY`.
 - All `cowok_*`, `de-*`, `qc-*`, `rea*`, `hyperframes*`, and `ephemeral_tool*` invocations are routed through `plugin_host::CapabilityEnforcer`.
 
-## 3. Planned `EPIC-19` Contracts (`status: draft`)
+## 3. Delivered `EPIC-19` Contracts (`status: completed`)
 - `[@api:epic19-web-research]` **MCP `cowok_web_research`** (`STORY-19.1`): `action: fetch_url | github_repo | web_search`, `PermissionTier::ReadOnly`, DNS-pinned SSRF guard, IDPI `<untrusted_data>` framing.
 - `[@api:epic19-permission-decision]` **`POST /api/v1/bot-fleet/permission-decision`** (`STORY-19.2`): Resolve inline JIT `ask_user` / permission approval cards (`Approve Once | Deny | Custom Answer`).
 - `[@api:epic19-workspace-files]` **MCP `cowok_workspace_files`** (`STORY-19.3`): `action: list | read | grep`, `O_NOFOLLOW` project jail, secret/binary denylist, IDPI framing.
 - `[@api:epic19-visual-verify]` **MCP `cowok_visual_verify`** (`STORY-19.4`): Headless Desktop (`1440x900`) & Mobile (`390x844`) screenshot + overflow/console-error check with `VISUAL_RUNTIME_UNAVAILABLE` fallback.
+
+## 4. `EPIC-20` Contracts (`status: in_progress`)
+- `[@api:epic20-server-card]` **`GET /.well-known/mcp/server-card.json`** (`STORY-20.2`): Public pre-auth SEP-2127 static Server Card (`supportedProtocolVersions`, `remotes`, `extensions`; no dynamic `tools/list`).
+- `[@api:epic20-hosts-verify]` **`POST /api/v1/mcp/hosts/verify`** (`STORY-20.2`): Bounded 3s `stdio` `server/discover` probe against the resolved `cowok-design` executable, paired with disk-verified `inspect_host_config_health()` and `Claude Desktop` / `Windsurf` host targets.

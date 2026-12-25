@@ -7,7 +7,8 @@ use serde_json::{json, Value};
 use crate::protocol::{PermissionTier, SelfHealingToolError, ToolPolicyRecord};
 use crate::solvers::MAX_NODES;
 
-pub const SUPPORTED_PROTOCOL_VERSIONS: &[&str] = &["2025-11-25", "2025-06-18", "2024-11-05"];
+pub const SUPPORTED_PROTOCOL_VERSIONS: &[&str] =
+    &["2026-07-28", "2025-11-25", "2025-06-18", "2024-11-05"];
 
 pub const COWOK_MCP_INSTRUCTIONS: &str =
     include_str!("../../../packages/design-craft/mcp/instructions.md");
@@ -102,7 +103,7 @@ pub trait McpWorkspaceBackend: Send + Sync {
     fn handles_tool(&self, tool_name: &str) -> bool;
 
     /// Optional 4-Gate `CapabilityEnforcer` hook evaluated prior to tool execution.
-    #[allow(clippy::result_large_err)]
+    #[allow(clippy::result_large_err)] // -- reason: Public McpWorkspaceBackend trait returns SelfHealingToolError by value for cross-crate match ergonomics -- ticket: EPIC-20
     fn authorize_capability(
         &self,
         _tool_name: &str,
@@ -111,7 +112,7 @@ pub trait McpWorkspaceBackend: Send + Sync {
         Ok(())
     }
 
-    #[allow(clippy::result_large_err)]
+    #[allow(clippy::result_large_err)] // -- reason: Public McpWorkspaceBackend trait returns SelfHealingToolError by value for cross-crate match ergonomics -- ticket: EPIC-20
     fn call_tool(
         &self,
         tool_name: &str,
@@ -128,9 +129,30 @@ pub trait McpWorkspaceBackend: Send + Sync {
     }
 }
 
+pub const MCP_APP_MIME_TYPE: &str = "text/html;profile=mcp-app";
+pub const MCP_UI_EXTENSION_ID: &str = "io.modelcontextprotocol/ui";
+pub const COWOK_BRIEF_UI_URI: &str = "ui://cowok-design/brief-and-preview.html";
+
+pub fn tool_ui_resource_uri(tool_name: &str) -> Option<&'static str> {
+    match canonical_mcp_tool_name(tool_name) {
+        "get_app_state"
+        | "cowok_visual_verify"
+        | "cowok_export_and_specs"
+        | "banner_solver"
+        | "grounded_diagram_elk"
+        | "grounded_diagram_solver" => Some(COWOK_BRIEF_UI_URI),
+        _ => None,
+    }
+}
+
 pub fn negotiate_protocol_version(params: Option<&Value>) -> &'static str {
     let requested = params
-        .and_then(|p| p.get("protocolVersion"))
+        .and_then(|p| {
+            p.get("protocolVersion").or_else(|| {
+                p.get("_meta")
+                    .and_then(|m| m.get("io.modelcontextprotocol/protocolVersion"))
+            })
+        })
         .and_then(Value::as_str)
         .map(str::trim)
         .unwrap_or("");
@@ -139,7 +161,7 @@ pub fn negotiate_protocol_version(params: Option<&Value>) -> &'static str {
             return ver;
         }
     }
-    "2025-11-25"
+    "2026-07-28"
 }
 
 pub fn format_tool_result_envelope(payload: &Value) -> Value {
@@ -694,8 +716,10 @@ pub fn prompts_list() -> Vec<Value> {
     ]
 }
 
-#[allow(clippy::result_large_err)]
-pub fn get_prompt_payload(name: &str, args: Option<&Value>) -> Result<Value, SelfHealingToolError> {
+pub fn get_prompt_payload(
+    name: &str,
+    args: Option<&Value>,
+) -> Result<Value, Box<SelfHealingToolError>> {
     let args_obj = args.and_then(Value::as_object);
     match name {
         "discover-product-and-taste" => {
@@ -738,7 +762,7 @@ pub fn get_prompt_payload(name: &str, args: Option<&Value>) -> Result<Value, Sel
                 }]
             }))
         }
-        other => Err(SelfHealingToolError {
+        other => Err(Box::new(SelfHealingToolError {
             code: "PROMPT_NOT_FOUND".to_string(),
             message: format!("MCP prompt '{other}' was not found."),
             recovery_hint: "Call prompts/list to inspect available workflow prompts.".to_string(),
@@ -749,7 +773,7 @@ pub fn get_prompt_payload(name: &str, args: Option<&Value>) -> Result<Value, Sel
             workbench_deep_link: None,
             failed_step: None,
             rolled_back_steps: None,
-        }),
+        })),
     }
 }
 

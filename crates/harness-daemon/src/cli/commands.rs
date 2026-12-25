@@ -20,8 +20,8 @@ use html_forge::pptx_ooxml::build_pptx_deck;
 use html_forge::visual_qc::{QcTargetKind, CANONICAL_APP_VIEWPORTS, DEFAULT_SSIM_PASS_THRESHOLD};
 use mcp_gateway::{
     default_tool_policies, format_stdio_frame, install_host_config, parse_stdio_frame,
-    reject_symlinks_in_path, rollback_host_install, ActorKind, HostClientId, HostInstallOptions,
-    McpGatewayEngine, PermissionTier, ToolPolicyRecord,
+    reject_symlinks_in_path, resolve_cowok_cli_binary, rollback_host_install, ActorKind,
+    HostClientId, HostInstallOptions, McpGatewayEngine, PermissionTier, ToolPolicyRecord,
 };
 use plugin_host::{run_builtin_de_suite, BuiltInDeTool, DeSuiteInput};
 use rusqlite::{params, OptionalExtension, TransactionBehavior};
@@ -397,16 +397,16 @@ pub fn execute_cli_command(cmd: CliCommand) -> CliOutput {
             override_qc_warning,
             workspace,
             json,
-        } => exec_export(
+        } => exec_export(ExecExportArgs {
             format,
             project_id,
             out_path,
             title,
-            input_html.as_deref(),
+            input_html: input_html.as_deref(),
             override_qc_warning,
-            workspace.as_deref(),
+            workspace: workspace.as_deref(),
             json,
-        ),
+        }),
         CliCommand::Mcp {
             action,
             workspace,
@@ -1031,17 +1031,28 @@ fn persist_cli_export_audit(conn: &mut rusqlite::Connection, entry: &CliExportAu
     });
 }
 
-#[allow(clippy::too_many_arguments)]
-fn exec_export(
+struct ExecExportArgs<'a> {
     format: ExportFormat,
     project_id: String,
     out_path: PathBuf,
     title: Option<String>,
-    input_html: Option<&Path>,
+    input_html: Option<&'a Path>,
     override_qc_warning: bool,
-    workspace: Option<&Path>,
+    workspace: Option<&'a Path>,
     json: bool,
-) -> CliOutput {
+}
+
+fn exec_export(args: ExecExportArgs<'_>) -> CliOutput {
+    let ExecExportArgs {
+        format,
+        project_id,
+        out_path,
+        title,
+        input_html,
+        override_qc_warning,
+        workspace,
+        json,
+    } = args;
     if let Err(msg) = validate_safe_out_path(&out_path) {
         return cli_err(2, "INVALID_OUT_PATH", &msg, Some("out"), json);
     }
@@ -1516,15 +1527,18 @@ fn exec_mcp(action: McpSubcommand, workspace: Option<&Path>, json: bool) -> CliO
                 if first_line.trim().is_empty() {
                     continue;
                 }
+                let first_lower = first_line.to_ascii_lowercase();
                 let (frame_raw, use_content_length) = if first_line.trim_start().starts_with('{') {
                     (first_line, false)
-                } else if first_line
-                    .to_ascii_lowercase()
-                    .starts_with("content-length:")
+                } else if first_lower.starts_with("content-length:")
+                    || first_lower.starts_with("content-type:")
                 {
-                    let len_opt = first_line
-                        .split_once(':')
-                        .and_then(|(_, v)| v.trim().parse::<usize>().ok());
+                    const MAX_STDIO_CONTENT_LENGTH: usize = 4 * 1024 * 1024;
+                    let mut len_opt = first_lower
+                        .strip_prefix("content-length:")
+                        .and_then(|v| v.trim().parse::<usize>().ok());
+                    let mut invalid_frame =
+                        first_lower.starts_with("content-length:") && len_opt.is_none();
                     let mut headers_buf = first_line;
                     loop {
                         let mut hdr_line = String::new();
@@ -1534,10 +1548,31 @@ fn exec_mcp(action: McpSubcommand, workspace: Option<&Path>, json: bool) -> CliO
                         if hn == 0 {
                             break;
                         }
+                        if let Some(rest) = hdr_line
+                            .to_ascii_lowercase()
+                            .strip_prefix("content-length:")
+                        {
+                            match (len_opt, rest.trim().parse::<usize>().ok()) {
+                                (None, Some(parsed)) => len_opt = Some(parsed),
+                                _ => invalid_frame = true,
+                            }
+                        }
                         headers_buf.push_str(&hdr_line);
                         if hdr_line.trim().is_empty() {
                             break;
                         }
+                    }
+                    if invalid_frame || len_opt.is_some_and(|l| l > MAX_STDIO_CONTENT_LENGTH) {
+                        let err_resp = mcp_gateway::JsonRpcResponse::err(
+                            serde_json::Value::Null,
+                            mcp_gateway::ERR_PARSE,
+                            "Invalid or oversized Content-Length header in stdio MCP frame.",
+                            None,
+                        );
+                        let frame = format_stdio_frame(&err_resp, true);
+                        let _ = stdout.write_all(frame.as_bytes());
+                        let _ = stdout.flush();
+                        break;
                     }
                     if let Some(len) = len_opt {
                         let mut body_bytes = vec![0u8; len];
@@ -1554,9 +1589,11 @@ fn exec_mcp(action: McpSubcommand, workspace: Option<&Path>, json: bool) -> CliO
                 match parse_stdio_frame(&frame_raw) {
                     Ok(rpc_req) => {
                         let outcome = engine.dispatch(rpc_req, ActorKind::McpClient);
-                        let frame = format_stdio_frame(&outcome.response, use_content_length);
-                        let _ = stdout.write_all(frame.as_bytes());
-                        let _ = stdout.flush();
+                        if !outcome.is_notification {
+                            let frame = format_stdio_frame(&outcome.response, use_content_length);
+                            let _ = stdout.write_all(frame.as_bytes());
+                            let _ = stdout.flush();
+                        }
                     }
                     Err(err_resp) => {
                         let frame = format_stdio_frame(&err_resp, use_content_length);
@@ -1663,25 +1700,54 @@ fn exec_mcp(action: McpSubcommand, workspace: Option<&Path>, json: bool) -> CliO
                 p
             };
 
-            let resolved_cmd = std::env::current_exe()
-                .ok()
-                .and_then(|p| p.canonicalize().ok().or(Some(p)))
-                .map(|p| p.to_string_lossy().into_owned())
-                .unwrap_or_else(|| CLI_BIN_NAME.to_string());
-            let ws_arg = storage.workspace_root.to_string_lossy().into_owned();
+            let resolved_cmd_path = match resolve_cowok_cli_binary() {
+                Ok(p) => p,
+                Err(err) => {
+                    return cli_err(
+                        2,
+                        "CLI_BINARY_NOT_FOUND",
+                        &err.to_string(),
+                        Some("serverCommand"),
+                        json,
+                    )
+                }
+            };
+            let Some(resolved_cmd) = resolved_cmd_path.to_str().map(str::to_string) else {
+                return cli_err(
+                    2,
+                    "CLI_BINARY_NOT_FOUND",
+                    "Resolved cowok-design binary path is not valid UTF-8.",
+                    Some("serverCommand"),
+                    json,
+                );
+            };
+            let server_args = if let Some(explicit_ws) = workspace {
+                let Some(ws_str) = explicit_ws.to_str().map(str::to_string) else {
+                    return cli_err(
+                        2,
+                        "INVALID_WORKSPACE",
+                        "Workspace path is not valid UTF-8.",
+                        Some("workspace"),
+                        json,
+                    );
+                };
+                vec![
+                    "mcp".to_string(),
+                    "serve".to_string(),
+                    "--workspace".to_string(),
+                    ws_str,
+                ]
+            } else {
+                vec!["mcp".to_string(), "serve".to_string()]
+            };
             let backup_dir = storage.data_dir.join("mcp-host-backups");
-            let server_url = format!("http://127.0.0.1:{DEFAULT_DAEMON_PORT}/api/v1/mcp/rpc");
+            let server_url = format!("http://127.0.0.1:{DEFAULT_DAEMON_PORT}/mcp");
             let receipt = match install_host_config(&HostInstallOptions {
                 host: host_id,
                 config_path: target_path,
                 backup_dir,
                 server_command: resolved_cmd,
-                server_args: vec![
-                    "mcp".to_string(),
-                    "serve".to_string(),
-                    "--workspace".to_string(),
-                    ws_arg,
-                ],
+                server_args,
                 server_url,
             }) {
                 Ok(r) => r,
