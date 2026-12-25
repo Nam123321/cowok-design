@@ -1621,6 +1621,98 @@ fn current_unix_euid() -> u32 {
     unsafe { libc::geteuid() }
 }
 
+/// Checks whether `gid` is a sole-member Unix private group for `current_euid`
+/// (fail-closed if user or group entry is missing, or if any other non-root user shares
+/// `gid` as either a primary group in `/etc/passwd` or a supplementary member in `/etc/group`).
+#[cfg(unix)]
+pub fn is_sole_member_group_in_tables(
+    gid: u32,
+    current_euid: u32,
+    passwd_text: &str,
+    group_text: &str,
+) -> bool {
+    let mut current_username: Option<&str> = None;
+    let mut other_user_shares_primary = false;
+
+    for raw in passwd_text.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let mut cols = line.split(':');
+        let (Some(name), Some(_pw), Some(uid_s), Some(pgid_s)) =
+            (cols.next(), cols.next(), cols.next(), cols.next())
+        else {
+            continue;
+        };
+        let (Ok(uid), Ok(pgid)) = (uid_s.parse::<u32>(), pgid_s.parse::<u32>()) else {
+            continue;
+        };
+        if uid == current_euid {
+            current_username = Some(name);
+        } else if uid != 0 && pgid == gid {
+            other_user_shares_primary = true;
+        }
+    }
+
+    let Some(username) = current_username else {
+        return false;
+    };
+    if other_user_shares_primary {
+        return false;
+    }
+
+    let mut found_group = false;
+    for raw in group_text.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let mut cols = line.split(':');
+        let (Some(_gname), Some(_gpw), Some(gid_s), Some(members_s)) =
+            (cols.next(), cols.next(), cols.next(), cols.next())
+        else {
+            continue;
+        };
+        let Ok(grp_gid) = gid_s.parse::<u32>() else {
+            continue;
+        };
+        if grp_gid != gid {
+            continue;
+        }
+        found_group = true;
+        for member in members_s.split(',') {
+            let m = member.trim();
+            if m.is_empty() {
+                continue;
+            }
+            if m != "root" && m != username {
+                return false;
+            }
+        }
+    }
+
+    found_group
+}
+
+#[cfg(unix)]
+fn is_sole_member_group(gid: u32, current_euid: u32) -> bool {
+    let Ok(passwd_text) = fs::read_to_string("/etc/passwd") else {
+        return false;
+    };
+    let Ok(group_text) = fs::read_to_string("/etc/group") else {
+        return false;
+    };
+    is_sole_member_group_in_tables(gid, current_euid, &passwd_text, &group_text)
+}
+
+#[cfg(unix)]
+fn is_trusted_write_group(owner_uid: u32, gid: u32, current_euid: u32) -> bool {
+    gid == 0
+        || (cfg!(target_os = "macos") && gid == 80)
+        || (owner_uid == current_euid && is_sole_member_group(gid, current_euid))
+}
+
 #[cfg(unix)]
 fn is_trusted_dir_meta(meta: &fs::Metadata, current_euid: u32) -> bool {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
@@ -1634,11 +1726,24 @@ fn is_trusted_dir_meta(meta: &fs::Metadata, current_euid: u32) -> bool {
     if meta.uid() != current_euid && meta.uid() != 0 {
         return false;
     }
-    if mode & 0o020 != 0 {
-        let trusted_group = meta.gid() == 0 || (cfg!(target_os = "macos") && meta.gid() == 80);
-        if !trusted_group {
-            return false;
-        }
+    if mode & 0o020 != 0 && !is_trusted_write_group(meta.uid(), meta.gid(), current_euid) {
+        return false;
+    }
+    true
+}
+
+#[cfg(unix)]
+fn is_trusted_file_meta(meta: &fs::Metadata, current_euid: u32) -> bool {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let mode = meta.permissions().mode();
+    if mode & 0o002 != 0 {
+        return false;
+    }
+    if meta.uid() != current_euid && meta.uid() != 0 {
+        return false;
+    }
+    if mode & 0o020 != 0 && !is_trusted_write_group(meta.uid(), meta.gid(), current_euid) {
+        return false;
     }
     true
 }
@@ -1681,15 +1786,11 @@ fn is_trusted_ancestor_chain(start: Option<&Path>, current_euid: u32) -> bool {
 fn is_trusted_daemon_cli_permissions(canonical: &Path) -> bool {
     #[cfg(unix)]
     {
-        use std::os::unix::fs::{MetadataExt, PermissionsExt};
         let current_euid = current_unix_euid();
         let Ok(meta) = fs::metadata(canonical) else {
             return false;
         };
-        if meta.permissions().mode() & 0o022 != 0 {
-            return false;
-        }
-        if meta.uid() != current_euid && meta.uid() != 0 {
+        if !is_trusted_file_meta(&meta, current_euid) {
             return false;
         }
         is_trusted_ancestor_chain(canonical.parent(), current_euid)
@@ -1797,8 +1898,7 @@ fn is_trusted_symlink_chain(start: &Path, expected_canonical: &Path) -> bool {
         } else {
             #[cfg(unix)]
             {
-                use std::os::unix::fs::PermissionsExt;
-                if meta.permissions().mode() & 0o022 != 0 {
+                if !is_trusted_file_meta(&meta, current_euid) {
                     return false;
                 }
             }

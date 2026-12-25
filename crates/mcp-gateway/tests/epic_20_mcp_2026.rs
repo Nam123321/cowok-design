@@ -844,3 +844,38 @@ fn epic20_stable_symlink_alias_preserved_and_daemon_symlink_rejected() {
     }
     let _ = canonical_real;
 }
+
+#[cfg(unix)]
+#[test]
+fn epic20_sole_member_group_table_policy() {
+    use mcp_gateway::host_installer::is_sole_member_group_in_tables;
+
+    let passwd = "\
+root:x:0:0:root:/root:/bin/bash
+runner:x:1001:127:GitHub Runner:/home/runner:/bin/bash
+alice:x:1000:1000:Alice:/home/alice:/bin/bash
+bob:x:1002:100:Bob:/home/bob:/bin/bash
+carol:x:1003:100:Carol:/home/carol:/bin/bash
+";
+    let groups = "\
+root:x:0:
+docker:x:127:runner
+alice:x:1000:
+dev:x:500:alice,bob
+users:x:100:
+";
+
+    // Single-user GitHub Actions / Ubuntu UPG (supplementary & primary) -> true
+    assert!(is_sole_member_group_in_tables(127, 1001, passwd, groups));
+    assert!(is_sole_member_group_in_tables(1000, 1000, passwd, groups));
+
+    // Shared supplementary group -> false
+    assert!(!is_sole_member_group_in_tables(500, 1000, passwd, groups));
+
+    // Shared primary group -> false
+    assert!(!is_sole_member_group_in_tables(100, 1002, passwd, groups));
+
+    // Missing user or missing group entry -> false (fail-closed)
+    assert!(!is_sole_member_group_in_tables(1000, 9999, passwd, groups));
+    assert!(!is_sole_member_group_in_tables(9999, 1000, passwd, groups));
+}
