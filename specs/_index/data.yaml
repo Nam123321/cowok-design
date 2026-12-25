@@ -7,8 +7,8 @@ entries:
   hub: DATA_AND_API.md
   status: ACTIVE
   task_status: completed
-  summary: Catalog of 75 Axum route modules, MCP JSON-RPC 2.0 gateway, and planned
-    EPIC-19 contracts
+  summary: Catalog of 75 Axum route modules, MCP 2026-07-28 dual-stack gateway, delivered
+    EPIC-19 contracts, and EPIC-20 contracts
   applies_when: Adding, modifying, or calling backend endpoints, Vite BFF routes,
     or MCP tools
   apply_to_globs:
@@ -34,7 +34,7 @@ entries:
   - sse
   - mcp
   - routes
-  token_estimate: 1005
+  token_estimate: 1265
   defines_anchors:
   - '[@spoke:api-contracts]'
   - '[@api:harness-daemon-rest]'
@@ -43,6 +43,8 @@ entries:
   - '[@api:epic19-permission-decision]'
   - '[@api:epic19-workspace-files]'
   - '[@api:epic19-visual-verify]'
+  - '[@api:epic20-server-card]'
+  - '[@api:epic20-hosts-verify]'
   references_anchors:
   - '[@hub:DATA]'
   - '[@hub:SECURITY]'
@@ -55,6 +57,8 @@ entries:
   - specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-19/STORY-19.3/story.md
   - specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-19/STORY-19.4/story.md
   - specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-19/epic.md
+  - specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-20/STORY-20.2/story.md
+  - specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-20/epic.md
 - id: spoke:domain-ontology
   title: Domain Ontology & Bounded Contexts
   path: specs/data/domain-ontology.md
@@ -159,6 +163,7 @@ entries:
   - specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-19/STORY-19.3/story.md
   - specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-19/STORY-19.4/story.md
   - specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-19/epic.md
+  - specs/epics/VS-05-opc-fleet-mcp-distribution/EPIC-20/epic.md
   - specs/epics/VS-07-cloud-control-plane-superadmin/EPIC-14/epic.md
 - id: spoke:events-and-queues
   title: Async Actors, Streaming Events, Leases & Schedulers

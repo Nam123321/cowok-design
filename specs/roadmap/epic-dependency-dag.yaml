@@ -2,10 +2,10 @@ schema_version: '2.0'
 id: spoke:epic-dependency-dag
 hub: ROADMAP.md
 status: ACTIVE
-summary: 7 Value Streams, 19 Epics (EPIC-01..EPIC-18 completed baseline + EPIC-19
-  active draft), 100% FR-01..FR-56 coverage, zero DAG cycles
+summary: 7 Value Streams, 20 completed Epics (EPIC-01..EPIC-20), 100% FR-01..FR-56
+  coverage, zero DAG cycles
 applies_when: Sequencing epics, checking Tarjan/Kahn acyclicity, running iwish impact,
-  or preparing EPIC-19 sprints
+  or reviewing completed EPIC-19..EPIC-20 DAG
 value_streams:
 - id: VS-01
   slug: VS-01-rust-core-harness
@@ -706,9 +706,34 @@ epics:
   - '[@entity:McpToolPolicy]'
   scheduled_wave: 1
   worktree_track: Track 1
+- id: EPIC-20
+  title: MCP 2026-07-28 Dual-Stack Stateless Core, SEP-1865 Apps & Zero-Fail Local
+    Onboarding
+  value_stream: VS-05
+  status: completed
+  horizon: Now
+  track: product_capability
+  fr_refs:
+  - FR-29
+  - FR-30
+  - FR-55
+  provides:
+  - cowok:mcp-safe-binary-resolver
+  - cowok:mcp-2026-dual-stack-stateless
+  - cowok:mcp-sep-1865-apps
+  - cowok:mcp-sep-2127-server-card
+  - cowok:mcp-disk-verified-host-health
+  consumes:
+  - '[@epic:EPIC-11]'
+  - '[@epic:EPIC-19]'
+  depends_on:
+  - EPIC-11
+  - EPIC-19
+  db_write_set:
+  - '[@entity:McpToolPolicy]'
 schedule_summary:
-  schedule_sha256: 70e2810849a8aaa26ef4a29e64a9afedd4b74736aec10aa986dc22809d4c4faf
-  updated_at: '2026-12-23T03:48:41.602404+00:00'
+  schedule_sha256: 7531b94f1724b87f8c9b9d9f6bc88055784aadb110aeac667ede1566aabf9354
+  updated_at: '2026-12-25T06:34:52.079791+00:00'
   wave_count: 0
   ready_now_epics: []
   tracks:

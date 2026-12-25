@@ -331,4 +331,76 @@ describe("Story 11.2 Open MCP Gateway UI & Contracts", () => {
     expect(toggleSpy).not.toHaveBeenCalled();
     expect(result.current.error).toBeTruthy();
   });
+
+  it("EPIC-20: supports claude_desktop/windsurf, broken_binary badge, Copy Config & Verify Runtime actions", async () => {
+    expect(McpHostInstallRequestSchema.parse({ hostId: "claude_desktop", action: "install" }).hostId).toBe(
+      "claude_desktop"
+    );
+    expect(McpHostInstallRequestSchema.parse({ hostId: "windsurf", action: "install" }).hostId).toBe("windsurf");
+
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    const onVerify = vi.fn();
+
+    const epic20Hosts: McpHostStatusDto[] = [
+      {
+        hostId: "claude_desktop",
+        displayName: "Claude Desktop",
+        configFormat: "json",
+        defaultRelativePath: "~/Library/Application Support/Claude/claude_desktop_config.json",
+        detected: true,
+        installed: false,
+        latestBackupId: null,
+        latestAfterSha256: null,
+        lastInstalledAt: null,
+        healthStatus: "broken_binary",
+        configuredCommand: "cowok-design",
+        healthDetail: "Command 'cowok-design' was not found or is not executable.",
+        configSnippet: '{"mcpServers":{"cowok-design":{"command":"/Applications/Cowok Design.app/Contents/MacOS/cowok-design","args":["mcp","serve"]}}}',
+        cliCommand: null,
+      },
+      {
+        hostId: "windsurf",
+        displayName: "Windsurf",
+        configFormat: "json",
+        defaultRelativePath: "~/.codeium/windsurf/mcp_config.json",
+        detected: false,
+        installed: false,
+        latestBackupId: null,
+        latestAfterSha256: null,
+        lastInstalledAt: null,
+        healthStatus: "not_installed",
+        configuredCommand: null,
+        healthDetail: null,
+        configSnippet: '{"mcpServers":{"cowok-design":{"command":"/Applications/Cowok Design.app/Contents/MacOS/cowok-design","args":["mcp","serve"]}}}',
+        cliCommand: null,
+      },
+    ];
+
+    render(
+      <HostInstallerList
+        hosts={epic20Hosts}
+        busyHostId={null}
+        loading={false}
+        onInstall={vi.fn()}
+        onRollback={vi.fn()}
+        onVerifyRuntime={onVerify}
+      />
+    );
+
+    const brokenPill = screen.getByTestId("mcp-status-pill-claude_desktop");
+    expect(brokenPill.textContent).toContain("Lỗi cấu hình");
+    expect(brokenPill.getAttribute("title")).toContain("cowok-design");
+    expect(screen.getByTestId("mcp-host-card-windsurf").textContent).toContain("Windsurf");
+
+    fireEvent.click(screen.getByTestId("mcp-copy-btn-claude_desktop"));
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+    expect(writeText.mock.calls[0]?.[0]).toContain("cowok-design");
+
+    fireEvent.click(screen.getByTestId("mcp-verify-runtime-btn"));
+    expect(onVerify).toHaveBeenCalledTimes(1);
+  });
 });

@@ -24,11 +24,13 @@ export interface McpGatewayControllerState {
   feedback: string | null;
   busyHostId: McpHostId | null;
   busyToolName: string | null;
+  verifyingRuntime: boolean;
   statusFilter: McpActivityStatus | "ALL";
   setStatusFilter: (next: McpActivityStatus | "ALL") => void;
   refresh: () => Promise<void>;
   installHost: (hostId: McpHostId) => Promise<void>;
   rollbackHost: (hostId: McpHostId, backupId?: string) => Promise<void>;
+  verifyRuntime: () => Promise<void>;
   toggleTool: (policy: McpToolPolicyDto, nextEnabled: boolean) => Promise<void>;
 }
 
@@ -206,11 +208,49 @@ export function useMcpGatewayController(enabled: boolean): McpGatewayControllerS
   const [feedback, setFeedback] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<McpActivityStatus | "ALL">("ALL");
   const [busyHostId, setBusyHostId] = useState<McpHostId | null>(null);
+  const [verifyingRuntime, setVerifyingRuntime] = useState(false);
   const { data, loading, refresh } = useActivityLoader(enabled, statusFilter, setError, t);
   const deps: ActionDeps = { refresh, setError, setFeedback, t };
   const installHost = useInstallHostAction(deps, setBusyHostId);
   const rollbackHost = useRollbackHostAction(deps, setBusyHostId);
   const { busyToolName, toggleTool } = useToolToggleAction(deps);
+
+  const verifyRuntime = useCallback(async () => {
+    setVerifyingRuntime(true);
+    setError(null);
+    setFeedback(null);
+    try {
+      const res = await apiMcpGateway.verifyHostRuntime();
+      if (res.ok) {
+        setFeedback(
+          interpolate(
+            t(
+              "mcpGateway.verifySuccess",
+              "Kết nối CLI hợp lệ ({{version}}, {{ms}}ms)."
+            ),
+            {
+              version: res.protocolVersion ?? "2026-07-28",
+              ms: String(res.latencyMs),
+            }
+          )
+        );
+      } else {
+        setError(
+          res.error ??
+            t("mcpGateway.verifyFailed", "Không thể xác minh binary cowok-design.")
+        );
+      }
+    } catch (err) {
+      setError(
+        formatErr(
+          err,
+          t("mcpGateway.verifyFailed", "Không thể xác minh binary cowok-design.")
+        )
+      );
+    } finally {
+      setVerifyingRuntime(false);
+    }
+  }, [t]);
 
   return {
     hosts: data?.hosts ?? [],
@@ -222,11 +262,13 @@ export function useMcpGatewayController(enabled: boolean): McpGatewayControllerS
     feedback,
     busyHostId,
     busyToolName,
+    verifyingRuntime,
     statusFilter,
     setStatusFilter,
     refresh,
     installHost,
     rollbackHost,
+    verifyRuntime,
     toggleTool,
   };
 }

@@ -13,7 +13,8 @@ use crate::catalog::{
     builtin_discover, cohesive_tool_policies, format_tool_result_envelope, get_prompt_payload,
     is_human_only_alias, negotiate_protocol_version, prompts_list, resource_templates_list,
     tool_annotations, tool_defer_loading, tool_input_schema_full, tool_output_schema,
-    McpWorkspaceBackend, COWOK_MCP_INSTRUCTIONS,
+    tool_ui_resource_uri, McpWorkspaceBackend, COWOK_BRIEF_UI_URI, COWOK_MCP_INSTRUCTIONS,
+    MCP_APP_MIME_TYPE, MCP_UI_EXTENSION_ID, SUPPORTED_PROTOCOL_VERSIONS,
 };
 use crate::solvers::{
     list_banner_presets, resolve_run_scoped_bundle, solve_banner_grid, solve_grounded_diagram,
@@ -21,7 +22,7 @@ use crate::solvers::{
 };
 
 pub const JSONRPC_VERSION: &str = "2.0";
-pub const MCP_PROTOCOL_VERSION: &str = "2025-11-25";
+pub const MCP_PROTOCOL_VERSION: &str = "2026-07-28";
 
 pub const ERR_PARSE: i32 = -32700;
 pub const ERR_INVALID_REQUEST: i32 = -32600;
@@ -31,6 +32,7 @@ pub const ERR_INTERNAL: i32 = -32603;
 pub const ERR_HUMAN_APPROVAL_REQUIRED: i32 = -32003;
 pub const ERR_TOOL_DISABLED: i32 = -32004;
 pub const ERR_SELF_HEALING_TOOL: i32 = -32010;
+pub const ERR_HEADER_MISMATCH: i32 = -32020;
 
 pub const WORKBENCH_APPROVAL_DEEP_LINK_BASE: &str =
     "cowok-design://workbench/settings/mcp?approvalRequired=true&tool=";
@@ -193,31 +195,49 @@ pub struct DispatchOutcome {
     pub summary: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ui_events: Vec<Value>,
+    #[serde(default)]
+    pub is_notification: bool,
+}
+
+struct OkMeta<'a> {
+    method_name: &'a str,
+    tool_name: Option<String>,
+    tier: PermissionTier,
+    started: Instant,
+    idempotency_key: Option<String>,
+    summary: String,
 }
 
 impl DispatchOutcome {
-    #[allow(clippy::too_many_arguments)]
-    fn ok_simple(
-        id: Value,
-        result: Value,
-        method_name: &str,
-        tool_name: Option<String>,
-        tier: PermissionTier,
-        started: Instant,
-        idempotency_key: Option<String>,
-        summary: String,
-    ) -> Self {
+    fn ok_simple(id: Value, result: Value, meta: OkMeta<'_>) -> Self {
         Self {
             response: JsonRpcResponse::ok(id, result),
+            method_name: meta.method_name.to_string(),
+            tool_name: meta.tool_name,
+            permission_tier: meta.tier,
+            status: ActivityStatus::Ok,
+            jsonrpc_code: None,
+            latency_ms: meta.started.elapsed().as_millis() as u64,
+            idempotency_key: meta.idempotency_key,
+            summary: meta.summary,
+            ui_events: Vec::new(),
+            is_notification: false,
+        }
+    }
+
+    fn notification_ack(method_name: &str, started: Instant, summary: String) -> Self {
+        Self {
+            response: JsonRpcResponse::ok(Value::Null, json!({ "acknowledged": true })),
             method_name: method_name.to_string(),
-            tool_name,
-            permission_tier: tier,
+            tool_name: None,
+            permission_tier: PermissionTier::ReadOnly,
             status: ActivityStatus::Ok,
             jsonrpc_code: None,
             latency_ms: started.elapsed().as_millis() as u64,
-            idempotency_key,
+            idempotency_key: None,
             summary,
             ui_events: Vec::new(),
+            is_notification: true,
         }
     }
 }
@@ -599,6 +619,8 @@ impl McpGatewayEngine {
         let started = Instant::now();
         let req_id = req.id.clone().unwrap_or(Value::Null);
 
+        let is_missing_id = req.id.is_none();
+
         if req.jsonrpc != JSONRPC_VERSION {
             let err = JsonRpcResponse::err(
                 req_id,
@@ -617,30 +639,102 @@ impl McpGatewayEngine {
                 idempotency_key: None,
                 summary: "Invalid JSON-RPC version".to_string(),
                 ui_events: Vec::new(),
+                is_notification: is_missing_id,
             };
         }
 
-        match req.method.as_str() {
+        let mut outcome = match req.method.as_str() {
+            "server/discover" => self.handle_server_discover(req_id, req.params.as_ref(), started),
             "initialize" => self.handle_initialize(req_id, req.params.as_ref(), started),
-            "notifications/initialized" => DispatchOutcome::ok_simple(
+            "notifications/initialized" => {
+                if is_missing_id {
+                    DispatchOutcome::notification_ack(
+                        "notifications/initialized",
+                        started,
+                        "MCP client initialized notification".to_string(),
+                    )
+                } else {
+                    DispatchOutcome::ok_simple(
+                        req_id,
+                        json!({ "acknowledged": true }),
+                        OkMeta {
+                            method_name: "notifications/initialized",
+                            tool_name: None,
+                            tier: PermissionTier::ReadOnly,
+                            started,
+                            idempotency_key: None,
+                            summary: "MCP client initialized notification".to_string(),
+                        },
+                    )
+                }
+            }
+            "notifications/cancelled" => {
+                if is_missing_id {
+                    DispatchOutcome::notification_ack(
+                        "notifications/cancelled",
+                        started,
+                        "MCP client cancelled notification".to_string(),
+                    )
+                } else {
+                    DispatchOutcome::ok_simple(
+                        req_id,
+                        json!({ "acknowledged": true }),
+                        OkMeta {
+                            method_name: "notifications/cancelled",
+                            tool_name: None,
+                            tier: PermissionTier::ReadOnly,
+                            started,
+                            idempotency_key: None,
+                            summary: "MCP client cancelled notification".to_string(),
+                        },
+                    )
+                }
+            }
+            "notifications/roots/list_changed" => {
+                if is_missing_id {
+                    DispatchOutcome::notification_ack(
+                        "notifications/roots/list_changed",
+                        started,
+                        "MCP client roots list changed notification".to_string(),
+                    )
+                } else {
+                    DispatchOutcome::ok_simple(
+                        req_id,
+                        json!({ "acknowledged": true }),
+                        OkMeta {
+                            method_name: "notifications/roots/list_changed",
+                            tool_name: None,
+                            tier: PermissionTier::ReadOnly,
+                            started,
+                            idempotency_key: None,
+                            summary: "MCP client roots list changed notification".to_string(),
+                        },
+                    )
+                }
+            }
+            "roots/list" => DispatchOutcome::ok_simple(
                 req_id,
-                json!({ "acknowledged": true }),
-                "notifications/initialized",
-                None,
-                PermissionTier::ReadOnly,
-                started,
-                None,
-                "MCP client initialized notification".to_string(),
+                json!({ "roots": [] }),
+                OkMeta {
+                    method_name: "roots/list",
+                    tool_name: None,
+                    tier: PermissionTier::ReadOnly,
+                    started,
+                    idempotency_key: None,
+                    summary: "Listed MCP roots".to_string(),
+                },
             ),
             "ping" => DispatchOutcome::ok_simple(
                 req_id,
                 json!({ "pong": true }),
-                "ping",
-                None,
-                PermissionTier::ReadOnly,
-                started,
-                None,
-                "ping ok".to_string(),
+                OkMeta {
+                    method_name: "ping",
+                    tool_name: None,
+                    tier: PermissionTier::ReadOnly,
+                    started,
+                    idempotency_key: None,
+                    summary: "ping ok".to_string(),
+                },
             ),
             "tools/list" => self.handle_tools_list(req_id, actor, started),
             "tools/call" => self.handle_tools_call(req_id, req.params, actor, started),
@@ -648,23 +742,27 @@ impl McpGatewayEngine {
             "resources/templates/list" => DispatchOutcome::ok_simple(
                 req_id,
                 json!({ "resourceTemplates": resource_templates_list() }),
-                "resources/templates/list",
-                None,
-                PermissionTier::ReadOnly,
-                started,
-                None,
-                "Listed MCP resource templates".to_string(),
+                OkMeta {
+                    method_name: "resources/templates/list",
+                    tool_name: None,
+                    tier: PermissionTier::ReadOnly,
+                    started,
+                    idempotency_key: None,
+                    summary: "Listed MCP resource templates".to_string(),
+                },
             ),
             "resources/read" => self.handle_resources_read(req_id, req.params, started),
             "prompts/list" => DispatchOutcome::ok_simple(
                 req_id,
                 json!({ "prompts": prompts_list() }),
-                "prompts/list",
-                None,
-                PermissionTier::ReadOnly,
-                started,
-                None,
-                "Listed MCP workflow prompts".to_string(),
+                OkMeta {
+                    method_name: "prompts/list",
+                    tool_name: None,
+                    tier: PermissionTier::ReadOnly,
+                    started,
+                    idempotency_key: None,
+                    summary: "Listed MCP workflow prompts".to_string(),
+                },
             ),
             "prompts/get" => self.handle_prompts_get(req_id, req.params.as_ref(), started),
             other => DispatchOutcome {
@@ -674,8 +772,10 @@ impl McpGatewayEngine {
                     format!("Method '{other}' not found"),
                     Some(json!({
                         "supportedMethods": [
+                            "server/discover",
                             "initialize",
                             "ping",
+                            "roots/list",
                             "tools/list",
                             "tools/call",
                             "resources/list",
@@ -695,8 +795,54 @@ impl McpGatewayEngine {
                 idempotency_key: None,
                 summary: format!("Unknown method {other}"),
                 ui_events: Vec::new(),
+                is_notification: false,
             },
+        };
+        if is_missing_id {
+            outcome.is_notification = true;
         }
+        outcome
+    }
+
+    fn handle_server_discover(
+        &self,
+        id: Value,
+        params: Option<&Value>,
+        started: Instant,
+    ) -> DispatchOutcome {
+        let version = negotiate_protocol_version(params);
+        let result = json!({
+            "protocolVersion": version,
+            "supportedProtocolVersions": SUPPORTED_PROTOCOL_VERSIONS,
+            "serverInfo": {
+                "name": "cowok-design-mcp-gateway",
+                "title": "Cowok Design Workbench",
+                "version": env!("CARGO_PKG_VERSION"),
+            },
+            "capabilities": {
+                "tools": { "listChanged": true },
+                "resources": { "subscribe": false, "listChanged": true },
+                "prompts": { "listChanged": true },
+                "extensions": {
+                    MCP_UI_EXTENSION_ID: {
+                        "mimeTypes": [MCP_APP_MIME_TYPE]
+                    }
+                }
+            },
+            "instructions": COWOK_MCP_INSTRUCTIONS,
+        });
+        DispatchOutcome::ok_simple(
+            id,
+            result,
+            OkMeta {
+                method_name: "server/discover",
+                tool_name: None,
+                tier: PermissionTier::ReadOnly,
+                started,
+                idempotency_key: None,
+                summary: format!("MCP server/discover ({version}) complete"),
+            },
+        )
     }
 
     fn handle_initialize(
@@ -716,19 +862,26 @@ impl McpGatewayEngine {
             "capabilities": {
                 "tools": { "listChanged": true },
                 "resources": { "subscribe": false, "listChanged": true },
-                "prompts": { "listChanged": true }
+                "prompts": { "listChanged": true },
+                "extensions": {
+                    MCP_UI_EXTENSION_ID: {
+                        "mimeTypes": [MCP_APP_MIME_TYPE]
+                    }
+                }
             },
             "instructions": COWOK_MCP_INSTRUCTIONS,
         });
         DispatchOutcome::ok_simple(
             id,
             result,
-            "initialize",
-            None,
-            PermissionTier::ReadOnly,
-            started,
-            None,
-            format!("MCP initialize ({version}) handshake complete"),
+            OkMeta {
+                method_name: "initialize",
+                tool_name: None,
+                tier: PermissionTier::ReadOnly,
+                started,
+                idempotency_key: None,
+                summary: format!("MCP initialize ({version}) handshake complete"),
+            },
         )
     }
 
@@ -748,15 +901,17 @@ impl McpGatewayEngine {
             Ok(payload) => DispatchOutcome::ok_simple(
                 id,
                 payload,
-                "prompts/get",
-                None,
-                PermissionTier::ReadOnly,
-                started,
-                None,
-                format!("prompts/get {name}"),
+                OkMeta {
+                    method_name: "prompts/get",
+                    tool_name: None,
+                    tier: PermissionTier::ReadOnly,
+                    started,
+                    idempotency_key: None,
+                    summary: format!("prompts/get {name}"),
+                },
             ),
             Err(err) => {
-                self_healing_outcome(id, None, PermissionTier::ReadOnly, started, None, err)
+                self_healing_outcome(id, None, PermissionTier::ReadOnly, started, None, *err)
             }
         }
     }
@@ -776,6 +931,7 @@ impl McpGatewayEngine {
                     idempotency_key: None,
                     summary: "Engine lock poisoned".to_string(),
                     ui_events: Vec::new(),
+                    is_notification: false,
                 };
             }
         };
@@ -794,6 +950,14 @@ impl McpGatewayEngine {
                 }
             })
             .map(|policy| {
+                let mut meta = serde_json::Map::new();
+                meta.insert(
+                    "deferLoading".to_string(),
+                    json!(tool_defer_loading(&policy.tool_name)),
+                );
+                if let Some(ui_uri) = tool_ui_resource_uri(&policy.tool_name) {
+                    meta.insert("ui".to_string(), json!({ "resourceUri": ui_uri }));
+                }
                 json!({
                     "name": policy.tool_name,
                     "description": policy.description,
@@ -801,9 +965,7 @@ impl McpGatewayEngine {
                     "annotations": tool_annotations(&policy.tool_name, policy.permission_tier),
                     "inputSchema": tool_input_schema_full(&policy.tool_name),
                     "outputSchema": tool_output_schema(&policy.tool_name),
-                    "_meta": {
-                        "deferLoading": tool_defer_loading(&policy.tool_name)
-                    }
+                    "_meta": Value::Object(meta),
                 })
             })
             .collect();
@@ -812,12 +974,14 @@ impl McpGatewayEngine {
         DispatchOutcome::ok_simple(
             id,
             json!({ "tools": tools }),
-            "tools/list",
-            None,
-            PermissionTier::ReadOnly,
-            started,
-            None,
-            format!("Listed {count} tools for {}", actor.as_str()),
+            OkMeta {
+                method_name: "tools/list",
+                tool_name: None,
+                tier: PermissionTier::ReadOnly,
+                started,
+                idempotency_key: None,
+                summary: format!("Listed {count} tools for {}", actor.as_str()),
+            },
         )
     }
 
@@ -911,6 +1075,7 @@ impl McpGatewayEngine {
                         idempotency_key,
                         summary: "Engine lock poisoned".to_string(),
                         ui_events: Vec::new(),
+                        is_notification: false,
                     };
                 }
             };
@@ -954,6 +1119,7 @@ impl McpGatewayEngine {
                 idempotency_key,
                 summary: format!("Blocked HUMAN_ONLY tool '{tool_name}' for MCP_CLIENT"),
                 ui_events: Vec::new(),
+                is_notification: false,
             };
         }
 
@@ -984,6 +1150,7 @@ impl McpGatewayEngine {
                     idempotency_key,
                     summary: format!("Rejected disabled tool '{tool_name}'"),
                     ui_events: Vec::new(),
+                    is_notification: false,
                 };
             }
         }
@@ -1017,6 +1184,7 @@ impl McpGatewayEngine {
                         idempotency_key,
                         summary,
                         ui_events,
+                        is_notification: false,
                     },
                     Err(err) => self_healing_outcome(
                         id,
@@ -1072,12 +1240,14 @@ impl McpGatewayEngine {
         DispatchOutcome::ok_simple(
             id,
             format_tool_result_envelope(&payload),
-            "tools/call",
-            Some("cowok_discover".to_string()),
-            PermissionTier::ReadOnly,
-            started,
-            None,
-            format!("cowok_discover ({} matches)", payload["totalMatches"]),
+            OkMeta {
+                method_name: "tools/call",
+                tool_name: Some("cowok_discover".to_string()),
+                tier: PermissionTier::ReadOnly,
+                started,
+                idempotency_key: None,
+                summary: format!("cowok_discover ({} matches)", payload["totalMatches"]),
+            },
         )
     }
 
@@ -1096,6 +1266,7 @@ impl McpGatewayEngine {
                     idempotency_key: None,
                     summary: "Engine lock poisoned".to_string(),
                     ui_events: Vec::new(),
+                    is_notification: false,
                 };
             }
         };
@@ -1113,12 +1284,14 @@ impl McpGatewayEngine {
         DispatchOutcome::ok_simple(
             id,
             format_tool_result_envelope(&payload),
-            "tools/call",
-            Some("get_app_state".to_string()),
-            PermissionTier::ReadOnly,
-            started,
-            None,
-            format!("get_app_state v{} ({} nodes)", guard.version, nodes.len()),
+            OkMeta {
+                method_name: "tools/call",
+                tool_name: Some("get_app_state".to_string()),
+                tier: PermissionTier::ReadOnly,
+                started,
+                idempotency_key: None,
+                summary: format!("get_app_state v{} ({} nodes)", guard.version, nodes.len()),
+            },
         )
     }
 
@@ -1187,6 +1360,7 @@ impl McpGatewayEngine {
                     idempotency_key: effective_key,
                     summary: "Engine lock poisoned".to_string(),
                     ui_events: Vec::new(),
+                    is_notification: false,
                 };
             }
         };
@@ -1200,12 +1374,14 @@ impl McpGatewayEngine {
                     return DispatchOutcome::ok_simple(
                         id,
                         format_tool_result_envelope(&payload),
-                        "tools/call",
-                        Some("apply_batch".to_string()),
-                        PermissionTier::RevisePropose,
-                        started,
-                        effective_key,
-                        "apply_batch idempotent replay".to_string(),
+                        OkMeta {
+                            method_name: "tools/call",
+                            tool_name: Some("apply_batch".to_string()),
+                            tier: PermissionTier::RevisePropose,
+                            started,
+                            idempotency_key: effective_key,
+                            summary: "apply_batch idempotent replay".to_string(),
+                        },
                     );
                 }
             }
@@ -1394,17 +1570,19 @@ impl McpGatewayEngine {
         DispatchOutcome::ok_simple(
             id,
             format_tool_result_envelope(&payload),
-            "tools/call",
-            Some("apply_batch".to_string()),
-            PermissionTier::RevisePropose,
-            started,
-            effective_key,
-            format!(
-                "apply_batch {} ({} ops, v{})",
-                if args.dry_run { "dry_run" } else { "committed" },
-                args.operations.len(),
-                next_version
-            ),
+            OkMeta {
+                method_name: "tools/call",
+                tool_name: Some("apply_batch".to_string()),
+                tier: PermissionTier::RevisePropose,
+                started,
+                idempotency_key: effective_key,
+                summary: format!(
+                    "apply_batch {} ({} ops, v{})",
+                    if args.dry_run { "dry_run" } else { "committed" },
+                    args.operations.len(),
+                    next_version
+                ),
+            },
         )
     }
 
@@ -1458,6 +1636,7 @@ impl McpGatewayEngine {
                     idempotency_key: None,
                     summary: "Engine lock poisoned".to_string(),
                     ui_events: Vec::new(),
+                    is_notification: false,
                 };
             }
         };
@@ -1493,12 +1672,14 @@ impl McpGatewayEngine {
                 DispatchOutcome::ok_simple(
                     id,
                     format_tool_result_envelope(&payload),
-                    "tools/call",
-                    Some("query_predicate".to_string()),
-                    PermissionTier::Inspect,
-                    started,
-                    None,
-                    format!("query_predicate({predicate}) -> {count} matches"),
+                    OkMeta {
+                        method_name: "tools/call",
+                        tool_name: Some("query_predicate".to_string()),
+                        tier: PermissionTier::Inspect,
+                        started,
+                        idempotency_key: None,
+                        summary: format!("query_predicate({predicate}) -> {count} matches"),
+                    },
                 )
             }
             Err(msg) => self_healing_outcome(
@@ -1561,16 +1742,18 @@ impl McpGatewayEngine {
                 DispatchOutcome::ok_simple(
                     id,
                     format_tool_result_envelope(&payload),
-                    "tools/call",
-                    Some("banner_solver".to_string()),
-                    PermissionTier::Inspect,
-                    started,
-                    None,
-                    format!(
-                        "banner_solver {} ({} placements)",
-                        solved.preset,
-                        solved.placements.len()
-                    ),
+                    OkMeta {
+                        method_name: "tools/call",
+                        tool_name: Some("banner_solver".to_string()),
+                        tier: PermissionTier::Inspect,
+                        started,
+                        idempotency_key: None,
+                        summary: format!(
+                            "banner_solver {} ({} placements)",
+                            solved.preset,
+                            solved.placements.len()
+                        ),
+                    },
                 )
             }
             Err(err) => {
@@ -1640,19 +1823,10 @@ impl McpGatewayEngine {
         match solve_grounded_diagram(&req) {
             Ok(solved) => {
                 let payload = serde_json::to_value(&solved).unwrap_or(Value::Null);
-                DispatchOutcome::ok_simple(
-                    id,
-                    format_tool_result_envelope(&payload),
-                    "tools/call",
-                    Some("grounded_diagram_elk".to_string()),
-                    PermissionTier::Inspect,
-                    started,
-                    None,
-                    format!(
+                DispatchOutcome::ok_simple(id, format_tool_result_envelope(&payload), OkMeta { method_name: "tools/call", tool_name: Some("grounded_diagram_elk".to_string()), tier: PermissionTier::Inspect, started, idempotency_key: None, summary: format!(
                         "grounded_diagram_elk {} nodes / {} layers",
                         solved.node_count, solved.layer_count
-                    ),
-                )
+                    ) })
             }
             Err(err) => self_healing_outcome(
                 id,
@@ -1695,12 +1869,14 @@ impl McpGatewayEngine {
         DispatchOutcome::ok_simple(
             id,
             format_tool_result_envelope(&payload),
-            "tools/call",
-            Some("resolve_run_bundle".to_string()),
-            PermissionTier::ReadOnly,
-            started,
-            None,
-            format!("resolve_run_bundle({})", bundle.task_kind),
+            OkMeta {
+                method_name: "tools/call",
+                tool_name: Some("resolve_run_bundle".to_string()),
+                tier: PermissionTier::ReadOnly,
+                started,
+                idempotency_key: None,
+                summary: format!("resolve_run_bundle({})", bundle.task_kind),
+            },
         )
     }
 
@@ -1719,6 +1895,7 @@ impl McpGatewayEngine {
                     idempotency_key: None,
                     summary: "Engine lock poisoned".to_string(),
                     ui_events: Vec::new(),
+                    is_notification: false,
                 };
             }
         };
@@ -1730,9 +1907,9 @@ impl McpGatewayEngine {
                 "mimeType": "text/markdown",
             }),
             json!({
-                "uri": "ui://cowok-design/brief-and-preview.html",
+                "uri": COWOK_BRIEF_UI_URI,
                 "name": "Cowok-Design Brief & Live Preview",
-                "mimeType": "text/html",
+                "mimeType": MCP_APP_MIME_TYPE,
             }),
         ];
         for slug in guard.skills.keys() {
@@ -1750,12 +1927,14 @@ impl McpGatewayEngine {
         DispatchOutcome::ok_simple(
             id,
             json!({ "resources": resources }),
-            "resources/list",
-            None,
-            PermissionTier::ReadOnly,
-            started,
-            None,
-            format!("Listed {count} MCP resources"),
+            OkMeta {
+                method_name: "resources/list",
+                tool_name: None,
+                tier: PermissionTier::ReadOnly,
+                started,
+                idempotency_key: None,
+                summary: format!("Listed {count} MCP resources"),
+            },
         )
     }
 
@@ -1778,12 +1957,14 @@ impl McpGatewayEngine {
                     json!({
                         "contents": [{ "uri": uri, "mimeType": mime, "text": text }]
                     }),
-                    "resources/read",
-                    None,
-                    PermissionTier::ReadOnly,
-                    started,
-                    None,
-                    format!("Read {uri}"),
+                    OkMeta {
+                        method_name: "resources/read",
+                        tool_name: None,
+                        tier: PermissionTier::ReadOnly,
+                        started,
+                        idempotency_key: None,
+                        summary: format!("Read {uri}"),
+                    },
                 );
             }
         }
@@ -1801,6 +1982,7 @@ impl McpGatewayEngine {
                     idempotency_key: None,
                     summary: "Engine lock poisoned".to_string(),
                     ui_events: Vec::new(),
+                    is_notification: false,
                 };
             }
         };
@@ -1816,16 +1998,18 @@ impl McpGatewayEngine {
                 json!({
                     "contents": [{ "uri": uri, "mimeType": "text/markdown", "text": rules_md }]
                 }),
-                "resources/read",
-                None,
-                PermissionTier::ReadOnly,
-                started,
-                None,
-                "Read cowok-design://rules".to_string(),
+                OkMeta {
+                    method_name: "resources/read",
+                    tool_name: None,
+                    tier: PermissionTier::ReadOnly,
+                    started,
+                    idempotency_key: None,
+                    summary: "Read cowok-design://rules".to_string(),
+                },
             );
         }
 
-        if uri == "ui://cowok-design/brief-and-preview.html" {
+        if uri == COWOK_BRIEF_UI_URI {
             let items: String = guard
                 .nodes
                 .values()
@@ -1838,8 +2022,10 @@ impl McpGatewayEngine {
                     )
                 })
                 .collect();
+            let bridge_script = "(function(){const b=document.getElementById('refresh');const ver=document.getElementById('ver');const pending=new Map();let nextId=1;let ready=false;let hostOrigin=null;try{if(document.referrer){const u=new URL(document.referrer);if((u.protocol==='http:'||u.protocol==='https:')&&u.origin&&u.origin!=='null'){hostOrigin=u.origin;}}}catch(_e){}const send=(method,params)=>{if(!window.parent||!hostOrigin)return;const id=nextId++;pending.set(id,method);window.parent.postMessage({jsonrpc:'2.0',id,method,params},hostOrigin);};window.addEventListener('message',(ev)=>{if(ev.source!==window.parent||!hostOrigin||ev.origin!==hostOrigin)return;const d=ev&&ev.data;if(!d||d.jsonrpc!=='2.0')return;if(d.id&&pending.has(d.id)){const m=pending.get(d.id);pending.delete(d.id);if(m==='ui/initialize'){if(d.result&&typeof d.result==='object'&&!d.error&&(d.result.protocolVersion==='2026-07-28'||d.result.protocolVersion==='2025-11-25')){ready=true;if(b)b.disabled=false;}return;}if(!ready)return;if(m==='tools/call'&&d.result&&d.result.structuredContent&&ver){const sc=d.result.structuredContent;if(sc.version!==undefined){ver.textContent=String(sc.version);}}return;}if(!ready)return;if(d.method==='ui/notifications/tool-input'&&ver){ver.setAttribute('data-updated','1');}});if(hostOrigin&&window.parent){send('ui/initialize',{protocolVersion:'2026-07-28',appInfo:{name:'cowok-design-preview',version:'1.0.0'}});}if(b)b.addEventListener('click',()=>{if(!ready)return;send('tools/call',{name:'get_app_state',arguments:{}});});})();";
+            let script_hash = base64_encode(&Sha256::digest(bridge_script.as_bytes()));
             let html = format!(
-                "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Cowok-Design Brief &amp; Preview</title></head><body><h1>Project: {}</h1><p>Version: {}</p><ul>{}</ul></body></html>",
+                "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; script-src 'sha256-{script_hash}'; img-src data:;\"><title>Cowok-Design Brief &amp; Preview</title></head><body><main><h1>Project: {}</h1><p>Version: <span id=\"ver\">{}</span></p><ul id=\"nodes\">{}</ul><button id=\"refresh\" type=\"button\" disabled>Refresh preview</button></main><script>{bridge_script}</script></body></html>",
                 escape_html(&guard.project_id),
                 guard.version,
                 items
@@ -1847,14 +2033,16 @@ impl McpGatewayEngine {
             return DispatchOutcome::ok_simple(
                 id,
                 json!({
-                    "contents": [{ "uri": uri, "mimeType": "text/html", "text": html }]
+                    "contents": [{ "uri": uri, "mimeType": MCP_APP_MIME_TYPE, "text": html }]
                 }),
-                "resources/read",
-                None,
-                PermissionTier::ReadOnly,
-                started,
-                None,
-                "Read ui://cowok-design/brief-and-preview.html".to_string(),
+                OkMeta {
+                    method_name: "resources/read",
+                    tool_name: None,
+                    tier: PermissionTier::ReadOnly,
+                    started,
+                    idempotency_key: None,
+                    summary: format!("Read {COWOK_BRIEF_UI_URI}"),
+                },
             );
         }
 
@@ -1865,12 +2053,14 @@ impl McpGatewayEngine {
                     json!({
                         "contents": [{ "uri": uri, "mimeType": "text/markdown", "text": md }]
                     }),
-                    "resources/read",
-                    None,
-                    PermissionTier::ReadOnly,
-                    started,
-                    None,
-                    format!("Read {uri}"),
+                    OkMeta {
+                        method_name: "resources/read",
+                        tool_name: None,
+                        tier: PermissionTier::ReadOnly,
+                        started,
+                        idempotency_key: None,
+                        summary: format!("Read {uri}"),
+                    },
                 );
             }
         }
@@ -1923,6 +2113,7 @@ fn self_healing_outcome(
         idempotency_key,
         summary,
         ui_events: Vec::new(),
+        is_notification: false,
     }
 }
 
@@ -1966,6 +2157,30 @@ fn extract_fn_arg(predicate: &str, fn_name: &str) -> Option<String> {
     }
 }
 
+fn base64_encode(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((n >> 18) & 63) as usize] as char);
+        out.push(TABLE[((n >> 12) & 63) as usize] as char);
+        out.push(if chunk.len() > 1 {
+            TABLE[((n >> 6) & 63) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            TABLE[(n & 63) as usize] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
 fn escape_html(raw: &str) -> String {
     raw.replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -1975,7 +2190,7 @@ fn escape_html(raw: &str) -> String {
 
 /// Parses an MCP `stdio` frame supporting both `Content-Length: N\r\n\r\n{...}` (with optional
 /// sibling headers like `Content-Type`) and newline-delimited JSON.
-#[allow(clippy::result_large_err)]
+#[allow(clippy::result_large_err)] // -- reason: Public stdio frame parser returns JsonRpcResponse by value for zero-alloc caller matching -- ticket: EPIC-20
 pub fn parse_stdio_frame(raw: &str) -> Result<JsonRpcRequest, JsonRpcResponse> {
     let input = raw.trim_start_matches(['\r', '\n']);
     let first_line = input.lines().next().unwrap_or("");
@@ -2024,11 +2239,11 @@ pub fn parse_stdio_frame(raw: &str) -> Result<JsonRpcRequest, JsonRpcResponse> {
                         None,
                     )
                 })?;
-                if declared_len.is_some_and(|prev| prev != parsed) {
+                if declared_len.is_some() {
                     return Err(JsonRpcResponse::err(
                         Value::Null,
                         ERR_PARSE,
-                        "Conflicting duplicate Content-Length headers",
+                        "Duplicate Content-Length headers are rejected",
                         None,
                     ));
                 }

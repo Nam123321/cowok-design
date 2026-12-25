@@ -837,9 +837,11 @@ const McpGatewayCompactSection: React.FC<{
       hosts={gateway.hosts}
       serverUrl={gateway.serverUrl}
       busyHostId={gateway.busyHostId}
+      verifyingRuntime={gateway.verifyingRuntime}
       loading={gateway.loading}
       onInstall={(hostId) => void gateway.installHost(hostId)}
       onRollback={(hostId, backupId) => void gateway.rollbackHost(hostId, backupId)}
+      onVerifyRuntime={() => void gateway.verifyRuntime()}
     />
     <McpCenterSummaryCard gateway={gateway} />
   </div>

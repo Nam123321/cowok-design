@@ -826,10 +826,28 @@ fn verify_loopback_headers(
             "Non-loopback or cross-port Host rejected",
         ));
     }
-    let is_tauri_origin = headers
-        .get("origin")
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(is_allowed_tauri_desktop_origin);
+    let mut origin_iter = headers.get_all("origin").iter();
+    let origin_value: Option<&str> = match (origin_iter.next(), origin_iter.next()) {
+        (None, _) => None,
+        (Some(_), Some(_)) => {
+            return Err((
+                StatusCode::FORBIDDEN,
+                "ORIGIN_REJECTED",
+                "Repeated Origin headers rejected",
+            ));
+        }
+        (Some(val), None) => match val.to_str() {
+            Ok(s) if !s.trim().is_empty() => Some(s.trim()),
+            _ => {
+                return Err((
+                    StatusCode::FORBIDDEN,
+                    "ORIGIN_REJECTED",
+                    "Malformed or empty Origin header rejected",
+                ));
+            }
+        },
+    };
+    let is_tauri_origin = origin_value.is_some_and(is_allowed_tauri_desktop_origin);
     let mut _sec_fetch_site_val: Option<&str> = None;
     if let Some(sfs) = headers.get("sec-fetch-site").and_then(|v| v.to_str().ok()) {
         let sfs_trimmed = sfs.trim();
@@ -845,7 +863,7 @@ fn verify_loopback_headers(
         }
         _sec_fetch_site_val = Some(sfs_trimmed);
     }
-    if let Some(orig) = headers.get("origin").and_then(|v| v.to_str().ok()) {
+    if let Some(orig) = origin_value {
         if !is_tauri_origin {
             let Some(orig_host) = extract_loopback_origin_host(orig) else {
                 return Err((

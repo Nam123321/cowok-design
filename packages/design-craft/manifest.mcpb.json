@@ -1,5 +1,5 @@
 {
-  "manifest_version": "0.3",
+  "manifest_version": "0.4",
   "name": "cowok-design",
   "display_name": "Cowok Design Workbench",
   "version": "1.0.0",
@@ -12,10 +12,18 @@
     "entry_point": "cowok-design",
     "mcp_config": {
       "command": "cowok-design",
-      "args": ["mcp"],
+      "args": ["mcp", "serve"],
       "env": {
-        "COWOK_MCP_PROTOCOL": "2025-11-25"
+        "COWOK_MCP_PROTOCOL": "2026-07-28"
       }
+    }
+  },
+  "user_config": {
+    "workspace_dir": {
+      "type": "string",
+      "title": "Workspace Directory",
+      "description": "Optional default workspace root for Cowok Design MCP (leave blank for dynamic workspace resolution).",
+      "required": false
     }
   },
   "tools_generated": true,

@@ -23,3 +23,113 @@ entries:
   links_to:
   - '[@hub:ARCHITECTURE.md]'
   linked_from: []
+- id: lib:radar-digest
+  title: Horizon Radar Executive Digest
+  path: specs/library/radar/DIGEST.md
+  hub: ARCHITECTURE.md
+  status: ACTIVE
+  task_status: completed
+  summary: Horizon Radar Executive Digest (specs/library/radar/DIGEST.md)
+  applies_when: Working on library or DIGEST
+  apply_to_globs:
+  - specs/library/**
+  tags:
+  - library
+  - DIGEST
+  token_estimate: 1720
+  defines_anchors:
+  - '[@library:lib:radar-digest]'
+  references_anchors: []
+  links_to:
+  - '[@hub:ARCHITECTURE.md]'
+  linked_from:
+  - specs/library/radar/history/2026-12-25_02-24_r01_digest.md
+- id: lib:radar-last-scan-catalog
+  title: Horizon Radar Full Crawled Scan Catalog
+  path: specs/library/radar/LAST_SCAN_CATALOG.md
+  hub: ARCHITECTURE.md
+  status: ACTIVE
+  task_status: completed
+  summary: Horizon Radar Full Crawled Scan Catalog (specs/library/radar/LAST_SCAN_CATALOG.md)
+  applies_when: Working on library or LAST_SCAN_CATALOG
+  apply_to_globs:
+  - specs/library/**
+  tags:
+  - library
+  - LAST_SCAN_CATALOG
+  token_estimate: 188
+  defines_anchors:
+  - '[@library:lib:radar-last-scan-catalog]'
+  references_anchors: []
+  links_to:
+  - '[@hub:ARCHITECTURE.md]'
+  linked_from:
+  - specs/library/radar/history/2026-12-25_02-24_r01_catalog.md
+- id: lib:radar-last-scan-catalog
+  title: Horizon Radar Full Crawled Scan Catalog
+  path: specs/library/radar/history/2026-12-25_02-24_r01_catalog.md
+  hub: ARCHITECTURE.md
+  status: ACTIVE
+  task_status: completed
+  summary: Horizon Radar Full Crawled Scan Catalog (specs/library/radar/history/2026-12-25_02-24_r01_catalog.md)
+  applies_when: Working on library or 2026-12-25_02-24_r01_catalog
+  apply_to_globs:
+  - specs/library/**
+  tags:
+  - library
+  - 2026-12-25_02-24_r01_catalog
+  token_estimate: 193
+  defines_anchors: []
+  references_anchors:
+  - '[@library:lib:radar-last-scan-catalog]'
+  links_to:
+  - '[@library:lib:radar-last-scan-catalog]'
+  - '[@hub:ARCHITECTURE.md]'
+  linked_from: []
+- id: lib:radar-digest
+  title: Horizon Radar Executive Digest
+  path: specs/library/radar/history/2026-12-25_02-24_r01_digest.md
+  hub: ARCHITECTURE.md
+  status: ACTIVE
+  task_status: completed
+  summary: Horizon Radar Executive Digest (specs/library/radar/history/2026-12-25_02-24_r01_digest.md)
+  applies_when: Working on library or 2026-12-25_02-24_r01_digest
+  apply_to_globs:
+  - specs/library/**
+  tags:
+  - library
+  - 2026-12-25_02-24_r01_digest
+  token_estimate: 1712
+  defines_anchors: []
+  references_anchors:
+  - '[@library:lib:radar-digest]'
+  links_to:
+  - '[@library:lib:radar-digest]'
+  - '[@hub:ARCHITECTURE.md]'
+  linked_from: []
+- id: lib:radar-mcp-2026-standards
+  title: MCP 2026-07-28 Protocol, Apps (SEP-1865), Registry & Auth Standards
+  path: specs/library/radar/mcp-2026-standards.md
+  hub: ARCHITECTURE.md
+  status: ACTIVE
+  task_status: completed
+  summary: MCP 2026-07-28 Protocol, Apps (SEP-1865), Registry & Auth Standards (specs/library/radar/mcp-2026-standards.md)
+  applies_when: Assessing horizon developments in D2.
+  apply_to_globs:
+  - specs/library/**
+  tags:
+  - mcp
+  - '2026'
+  - stateless
+  - sep-1865
+  - mcpb
+  - server-card
+  - oauth
+  - cimd
+  token_estimate: 829
+  defines_anchors:
+  - '[@lib:radar-mcp-2026-standards]'
+  references_anchors: []
+  links_to:
+  - '[@hub:ARCHITECTURE.md]'
+  linked_from: []

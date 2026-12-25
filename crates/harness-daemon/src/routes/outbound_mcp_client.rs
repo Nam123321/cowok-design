@@ -5,12 +5,12 @@ use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
 use mcp_gateway::outbound_client::{
-    build_initialize_request, build_initialized_notification, build_tools_call_request,
-    build_tools_list_request, classify_external_tool_permission, parse_bounded_jsonrpc_response,
-    sanitize_discovered_tools, stdio_call_tool, stdio_list_tools, validate_external_server_binding,
-    wrap_external_mcp_output, ExternalMcpServerBinding, ExternalMcpTransport, OutboundMcpError,
-    SanitizedExternalTool, DEFAULT_EXTERNAL_MCP_TIMEOUT_MS, MAX_EXTERNAL_MCP_TIMEOUT_MS,
-    MAX_MCP_RESPONSE_BYTES,
+    build_initialize_request, build_initialized_notification, build_server_discover_request,
+    build_tools_call_request, build_tools_list_request, classify_external_tool_permission,
+    parse_bounded_jsonrpc_response, sanitize_discovered_tools, stdio_call_tool, stdio_list_tools,
+    validate_external_server_binding, wrap_external_mcp_output, ExternalMcpServerBinding,
+    ExternalMcpTransport, OutboundMcpError, SanitizedExternalTool, DEFAULT_EXTERNAL_MCP_TIMEOUT_MS,
+    MAX_EXTERNAL_MCP_TIMEOUT_MS, MAX_MCP_RESPONSE_BYTES,
 };
 use plugin_host::CapabilityDenied;
 use rea_bridge::{validate_socket_addr_ssrf, FirewallError};
@@ -290,19 +290,56 @@ pub(crate) fn should_forward_session_id(prev: &Url, next: &Url) -> bool {
     }
 }
 
+fn is_terminal_policy_error(err: &OutboundMcpClientError) -> bool {
+    matches!(
+        err.code.as_str(),
+        "CROSS_ORIGIN_REDIRECT"
+            | "UNSAFE_REDIRECT"
+            | "TOO_MANY_REDIRECTS"
+            | "REDIRECT_NOT_ALLOWED"
+            | "INVALID_REDIRECT"
+            | "HTTPS_REQUIRED"
+            | "INVALID_URL"
+            | "CREDENTIALS_IN_URL"
+            | "PROHIBITED_PORT"
+            | "SSRF_BLOCKED"
+    )
+}
+
 async fn post_ssrf_pinned_jsonrpc(
     initial_url: &str,
     payload: &Value,
     session_id: Option<&str>,
+    protocol_version: Option<&str>,
+    allow_redirects: bool,
     timeout: Duration,
-) -> Result<(StatusCode, String, Option<String>, Vec<u8>), OutboundMcpClientError> {
+) -> Result<(StatusCode, String, Option<String>, Vec<u8>, String), OutboundMcpClientError> {
     let mut current_url = validate_external_mcp_https_url(initial_url)?;
-    let mut active_session_id = session_id.map(str::trim).filter(|s| !s.is_empty());
+    let active_session_id = session_id.map(str::trim).filter(|s| !s.is_empty());
     let mut hops = 0usize;
 
     loop {
         let client = build_pinned_mcp_http_client(&current_url, timeout).await?;
         let mut req = client.post(current_url.clone()).json(payload);
+        if let Some(ver) = protocol_version.map(str::trim).filter(|s| !s.is_empty()) {
+            if let Ok(hdr) = HeaderValue::from_str(ver) {
+                req = req.header("MCP-Protocol-Version", hdr);
+            }
+        }
+        if let Some(method) = payload.get("method").and_then(Value::as_str) {
+            if let Ok(hdr) = HeaderValue::from_str(method) {
+                req = req.header("mcp-method", hdr);
+            }
+        }
+        if let Some(name) = payload
+            .get("params")
+            .and_then(|p| p.get("name").or_else(|| p.get("uri")))
+            .and_then(Value::as_str)
+        {
+            if let Ok(hdr) = HeaderValue::from_str(name) {
+                req = req.header("mcp-name", hdr);
+            }
+        }
         if let Some(sid) = active_session_id {
             let hdr = HeaderValue::from_str(sid).map_err(|_| {
                 OutboundMcpClientError::new(
@@ -325,6 +362,12 @@ async fn post_ssrf_pinned_jsonrpc(
 
         let status = resp.status();
         if status.is_redirection() {
+            if !allow_redirects {
+                return Err(OutboundMcpClientError::new(
+                    "REDIRECT_NOT_ALLOWED",
+                    "Redirects are not permitted after MCP endpoint negotiation.",
+                ));
+            }
             if !matches!(
                 status,
                 StatusCode::TEMPORARY_REDIRECT | StatusCode::PERMANENT_REDIRECT
@@ -358,7 +401,10 @@ async fn post_ssrf_pinned_jsonrpc(
             })?;
             let validated_next = validate_external_mcp_https_url(next_url.as_str())?;
             if !should_forward_session_id(&current_url, &validated_next) {
-                active_session_id = None;
+                return Err(OutboundMcpClientError::new(
+                    "CROSS_ORIGIN_REDIRECT",
+                    "Rejected cross-origin redirect on external MCP JSON-RPC POST.",
+                ));
             }
             current_url = validated_next;
             hops += 1;
@@ -378,7 +424,13 @@ async fn post_ssrf_pinned_jsonrpc(
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
         let body = read_bounded_http_body(resp, MAX_MCP_RESPONSE_BYTES).await?;
-        return Ok((status, content_type, next_session_id, body));
+        return Ok((
+            status,
+            content_type,
+            next_session_id,
+            body,
+            current_url.to_string(),
+        ));
     }
 }
 
@@ -461,30 +513,95 @@ async fn https_jsonrpc_exchange(
     request: &Value,
 ) -> Result<Value, OutboundMcpClientError> {
     let timeout = effective_timeout(binding.timeout_ms);
-    let init_req = build_initialize_request(1);
-    let (init_status, init_ct, session_id, init_body) =
-        post_ssrf_pinned_jsonrpc(&binding.command_or_url, &init_req, None, timeout).await?;
-    if !init_status.is_success() {
-        return Err(OutboundMcpClientError::new(
-            "UPSTREAM_HTTP_ERROR",
-            format!("External MCP initialize failed with HTTP {init_status}."),
-        ));
+    // MCP 2026-07-28 dual-stack: probe stateless `server/discover` first; fall back to
+    // legacy `initialize` + `notifications/initialized` if upstream speaks 2025-11-25.
+    let discover_req = build_server_discover_request(1);
+    let mut session_id: Option<String> = None;
+    let mut active_endpoint = binding.command_or_url.clone();
+    let discover_res =
+        post_ssrf_pinned_jsonrpc(&active_endpoint, &discover_req, None, None, true, timeout).await;
+    let discover_ok = match discover_res {
+        Ok((status, ct, _sid, body, resolved_url)) => {
+            active_endpoint = resolved_url;
+            status.is_success()
+                && parse_mcp_http_or_sse_response(&ct, &body, Some(1)).is_ok_and(|val| {
+                    val.is_object()
+                        && val.get("protocolVersion").and_then(|v| v.as_str()) == Some("2026-07-28")
+                        && val.get("capabilities").is_some_and(|c| c.is_object())
+                })
+        }
+        Err(err) if is_terminal_policy_error(&err) => {
+            return Err(err);
+        }
+        Err(_) => false,
+    };
+
+    let mut outbound_req = request.clone();
+    let negotiated_ver: String;
+    if discover_ok {
+        negotiated_ver = "2026-07-28".to_string();
+        if let Some(obj) = outbound_req.as_object_mut() {
+            let params_val = obj.entry("params").or_insert_with(|| serde_json::json!({}));
+            if let Some(params_obj) = params_val.as_object_mut() {
+                let meta_val = params_obj
+                    .entry("_meta")
+                    .or_insert_with(|| serde_json::json!({}));
+                if let Some(meta_obj) = meta_val.as_object_mut() {
+                    meta_obj
+                        .entry("io.modelcontextprotocol/protocolVersion")
+                        .or_insert_with(|| serde_json::json!("2026-07-28"));
+                }
+            }
+        }
+    } else {
+        let init_req = build_initialize_request(1);
+        let (init_status, init_ct, sid, init_body, resolved_init_url) =
+            post_ssrf_pinned_jsonrpc(&active_endpoint, &init_req, None, None, true, timeout)
+                .await?;
+        active_endpoint = resolved_init_url;
+        if !init_status.is_success() {
+            return Err(OutboundMcpClientError::new(
+                "UPSTREAM_HTTP_ERROR",
+                format!("External MCP initialize failed with HTTP {init_status}."),
+            ));
+        }
+        let init_val = parse_mcp_http_or_sse_response(&init_ct, &init_body, Some(1))?;
+        let Some(legacy_ver) = init_val
+            .get("protocolVersion")
+            .and_then(Value::as_str)
+            .filter(|v| mcp_gateway::outbound_client::LEGACY_PROTOCOL_VERSIONS.contains(v))
+        else {
+            return Err(OutboundMcpClientError::new(
+                "UNSUPPORTED_PROTOCOL_VERSION",
+                "External MCP server returned an unsupported protocolVersion during legacy initialize.",
+            ));
+        };
+        negotiated_ver = legacy_ver.to_string();
+        session_id = sid;
+
+        let initialized = build_initialized_notification();
+        if let Err(err) = post_ssrf_pinned_jsonrpc(
+            &active_endpoint,
+            &initialized,
+            session_id.as_deref(),
+            Some(&negotiated_ver),
+            false,
+            timeout,
+        )
+        .await
+        {
+            if is_terminal_policy_error(&err) {
+                return Err(err);
+            }
+        }
     }
-    let _ = parse_mcp_http_or_sse_response(&init_ct, &init_body, Some(1))?;
 
-    let initialized = build_initialized_notification();
-    let _ = post_ssrf_pinned_jsonrpc(
-        &binding.command_or_url,
-        &initialized,
+    let (status, ct, _, body, _) = post_ssrf_pinned_jsonrpc(
+        &active_endpoint,
+        &outbound_req,
         session_id.as_deref(),
-        timeout,
-    )
-    .await;
-
-    let (status, ct, _, body) = post_ssrf_pinned_jsonrpc(
-        &binding.command_or_url,
-        request,
-        session_id.as_deref(),
+        Some(&negotiated_ver),
+        false,
         timeout,
     )
     .await?;
@@ -774,5 +891,30 @@ mod tests {
         .await
         .expect_err("ambiguous tool must fail closed as mutating");
         assert_eq!(unknown_err.code, "EXTERNAL_MCP_MUTATING_DENIED");
+    }
+
+    #[test]
+    fn terminal_policy_errors_are_never_swallowed_by_fallback() {
+        for code in [
+            "CROSS_ORIGIN_REDIRECT",
+            "UNSAFE_REDIRECT",
+            "TOO_MANY_REDIRECTS",
+            "REDIRECT_NOT_ALLOWED",
+            "INVALID_REDIRECT",
+            "HTTPS_REQUIRED",
+            "INVALID_URL",
+            "CREDENTIALS_IN_URL",
+            "PROHIBITED_PORT",
+            "SSRF_BLOCKED",
+        ] {
+            assert!(
+                is_terminal_policy_error(&OutboundMcpClientError::new(code, "test")),
+                "{code} must be terminal"
+            );
+        }
+        assert!(!is_terminal_policy_error(&OutboundMcpClientError::new(
+            "UPSTREAM_HTTP_ERROR",
+            "test"
+        )));
     }
 }

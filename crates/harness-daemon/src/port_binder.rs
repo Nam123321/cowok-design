@@ -297,10 +297,30 @@ pub fn resolve_runtime_storage_paths(
 ) -> Result<RuntimeStoragePaths, HarnessError> {
     let raw_workspace = match workspace_override {
         Some(p) => p.to_path_buf(),
-        None => std::env::var_os("UXUI_OS_WORKSPACE_ROOT")
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-            .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))),
+        None => {
+            if let Some(ws) = std::env::var_os("COWOK_WORKSPACE").filter(|v| !v.is_empty()) {
+                PathBuf::from(ws)
+            } else if let Some(ws) =
+                std::env::var_os("UXUI_OS_WORKSPACE_ROOT").filter(|v| !v.is_empty())
+            {
+                PathBuf::from(ws)
+            } else {
+                let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+                let cwd_usable = cwd != Path::new("/") && try_prepare_cowok_state_dir(&cwd);
+                if cwd_usable {
+                    cwd
+                } else {
+                    let home = fallback_home
+                        .map(Path::to_path_buf)
+                        .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
+                        .unwrap_or_else(std::env::temp_dir);
+                    let default_ws = home.join(".cowok-design").join("default-workspace");
+                    let _ = fs::create_dir_all(&default_ws);
+                    set_dir_mode_0700(&default_ws);
+                    default_ws
+                }
+            }
+        }
     };
     validate_no_parent_or_symlink(&raw_workspace)?;
     let canonical_workspace =

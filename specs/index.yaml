@@ -1,5 +1,5 @@
 schema_version: '2.0'
-generated_at: '2026-12-23T03:43:20Z'
+generated_at: '2026-12-25T06:29:11Z'
 hubs:
   PRODUCT.md:
     id: HUB-PRODUCT
@@ -48,7 +48,7 @@ hubs:
     - src/portals/**
     - packages/**
     - prisma/**
-    token_estimate: 1408
+    token_estimate: 1412
     anchors_count: 4
     defines_anchors:
     - '[@hub:ARCHITECTURE]'
@@ -107,7 +107,7 @@ hubs:
     - src/plugins/**
     - src/portals/**
     - packages/**
-    token_estimate: 800
+    token_estimate: 903
     anchors_count: 5
     defines_anchors:
     - '[@hub:DATA_AND_API]'
@@ -143,7 +143,7 @@ hubs:
     - src/portals/**
     - packages/**
     - prisma/**
-    token_estimate: 879
+    token_estimate: 1002
     anchors_count: 4
     defines_anchors:
     - '[@hub:AI_AND_AGENTS]'
@@ -178,7 +178,7 @@ hubs:
     - src/portals/**
     - packages/**
     - prisma/**
-    token_estimate: 803
+    token_estimate: 924
     anchors_count: 5
     defines_anchors:
     - '[@hub:SECURITY_AND_OPS]'
@@ -213,15 +213,15 @@ hubs:
     id: HUB-ROADMAP
     path: specs/ROADMAP.md
     status: ACTIVE
-    summary: 'Value Streams VS-01..VS-07, Completed Baseline (EPIC-01..EPIC-18), Active
-      Next Epic (EPIC-19: STORY-19.1..19.5) & Provide/Consume Epic DAG'
+    summary: Value Streams VS-01..VS-07, Completed Baseline (EPIC-01..EPIC-20, 7 canonical
+      stories in specs/epics/) & Provide/Consume Epic DAG
     applies_when: Planning epics/stories, checking cross-epic dependencies, or executing
-      EPIC-19
+      EPIC-20
     apply_to_globs:
     - specs/epics/**
     - specs/roadmap/**
-    token_estimate: 3285
-    anchors_count: 22
+    token_estimate: 3633
+    anchors_count: 23
     defines_anchors:
     - '[@hub:ROADMAP]'
     - '[@spoke:epic-dependency-dag]'
@@ -246,13 +246,14 @@ hubs:
     - '[@epic:EPIC-17]'
     - '[@epic:EPIC-18]'
     - '[@epic:EPIC-19]'
+    - '[@epic:EPIC-20]'
     shard: specs/_index/roadmap.yaml
 shards:
   product:
     domain: product
     path: specs/_index/product.yaml
     entries_count: 7
-    token_estimate: 8600
+    token_estimate: 8583
   research:
     domain: research
     path: specs/_index/research.yaml
@@ -272,7 +273,7 @@ shards:
     domain: data
     path: specs/_index/data.yaml
     entries_count: 4
-    token_estimate: 3117
+    token_estimate: 3377
   ai:
     domain: ai
     path: specs/_index/ai.yaml
@@ -291,18 +292,18 @@ shards:
   roadmap:
     domain: roadmap
     path: specs/_index/roadmap.yaml
-    entries_count: 26
-    token_estimate: 26358
+    entries_count: 29
+    token_estimate: 29696
   library:
     domain: library
     path: specs/_index/library.yaml
-    entries_count: 1
-    token_estimate: 572
+    entries_count: 6
+    token_estimate: 5214
   memory:
     domain: memory
     path: specs/_index/memory.yaml
-    entries_count: 0
-    token_estimate: 0
+    entries_count: 4
+    token_estimate: 1199
 visual_workbenches:
   architecture_phasing_simulator:
     path: specs/architecture/visuals/architecture-phasing-simulator.html
@@ -312,5 +313,5 @@ visual_workbenches:
     status: NOT_GENERATED
 stats:
   active_hubs: 8/8
-  total_entries: 60
-  total_anchors: 226
+  total_entries: 68
+  total_anchors: 234

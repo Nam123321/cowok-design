@@ -27,7 +27,7 @@ entries:
   status: ACTIVE
   task_status: completed
   summary: Executive cross-hub overview covering positioning, 5 Constitutional Laws,
-    12-crate Rust + React 19 topology, data/AI/security contracts, and EPIC-01..EPIC-19
+    12-crate Rust + React 19 topology, data/AI/security contracts, and EPIC-01..EPIC-20
     roadmap
   applies_when: Onboarding to cowok-design, compiling viz-spec workbenches, or reviewing
     end-to-end SSOT alignment
@@ -40,7 +40,7 @@ entries:
   - architecture
   - security
   - roadmap
-  token_estimate: 1017
+  token_estimate: 1000
   defines_anchors:
   - '[@spoke:project-overview]'
   references_anchors:

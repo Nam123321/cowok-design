@@ -9,6 +9,8 @@ import {
   type McpHostInstallRequest,
   McpHostInstallRequestSchema,
   McpHostInstallResponseSchema,
+  type McpHostVerifyData,
+  McpHostVerifyResponseSchema,
   type McpJsonRpcRequest,
   McpJsonRpcRequestSchema,
   type McpJsonRpcResponse,
@@ -68,6 +70,14 @@ export class McpGatewayClient extends HarnessDaemonTransport {
       body: JSON.stringify(validated),
     });
     return McpJsonRpcResponseSchema.parse(raw);
+  }
+
+  async verifyHostRuntime(): Promise<McpHostVerifyData> {
+    const raw = await this.request("/api/v1/mcp/hosts/verify", McpHostVerifyResponseSchema, {
+      method: "POST",
+      body: JSON.stringify({}),
+    });
+    return McpHostVerifyResponseSchema.parse(raw).data;
   }
 
   async getVisualVerifyStatus(): Promise<VisualVerifyReceipt> {

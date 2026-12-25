@@ -35,8 +35,10 @@ export const McpHostIdSchema = z.enum([
   "cowok_ai",
   "antigravity",
   "claude_code",
+  "claude_desktop",
   "codex",
   "cursor",
+  "windsurf",
   "opencode",
   "vscode",
 ]);
@@ -90,6 +92,14 @@ export const McpHostBackupDtoSchema = z.object({
 });
 export type McpHostBackupDto = z.infer<typeof McpHostBackupDtoSchema>;
 
+export const McpHostHealthStatusSchema = z.enum([
+  "healthy",
+  "broken_binary",
+  "malformed",
+  "not_installed",
+]);
+export type McpHostHealthStatus = z.infer<typeof McpHostHealthStatusSchema>;
+
 export const McpHostStatusDtoSchema = z.object({
   hostId: McpHostIdSchema,
   displayName: z.string().min(1),
@@ -100,8 +110,30 @@ export const McpHostStatusDtoSchema = z.object({
   latestBackupId: z.string().nullable(),
   latestAfterSha256: z.string().nullable(),
   lastInstalledAt: z.number().int().nullable(),
+  healthStatus: McpHostHealthStatusSchema.optional(),
+  configuredCommand: z.string().nullable().optional(),
+  healthDetail: z.string().nullable().optional(),
+  configSnippet: z.string().nullable().optional(),
+  cliCommand: z.string().nullable().optional(),
 });
 export type McpHostStatusDto = z.infer<typeof McpHostStatusDtoSchema>;
+
+export const McpHostVerifyDataSchema = z.object({
+  ok: z.boolean(),
+  binaryPath: z.string().nullable(),
+  protocolVersion: z.string().nullable(),
+  supportedProtocolVersions: z.array(z.string()),
+  latencyMs: z.number().int().min(0),
+  error: z.string().nullable(),
+});
+export type McpHostVerifyData = z.infer<typeof McpHostVerifyDataSchema>;
+
+export const McpHostVerifyResponseSchema = z.object({
+  ok: z.literal(true),
+  data: McpHostVerifyDataSchema,
+  requestId: z.string().min(1),
+});
+export type McpHostVerifyResponse = z.infer<typeof McpHostVerifyResponseSchema>;
 
 export const McpExternalActivityQuerySchema = z
   .object({
@@ -135,6 +167,7 @@ export const McpHostInstallRequestSchema = z
     action: z.enum(["install", "rollback"]).default("install"),
     backupId: z.string().trim().min(1).max(MAX_ID_LEN).optional(),
     configPathOverride: z.string().trim().min(1).max(MAX_PATH_LEN).optional(),
+    pinWorkspace: z.boolean().optional(),
   })
   .strict();
 export type McpHostInstallRequest = z.infer<typeof McpHostInstallRequestSchema>;

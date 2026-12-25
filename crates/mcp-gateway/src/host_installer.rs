@@ -31,6 +31,8 @@ pub enum HostInstallError {
     },
     #[error("Backup file not found at '{path}'.")]
     BackupNotFound { path: String },
+    #[error("No executable 'cowok-design' CLI binary found. Install the desktop app or CLI, or set COWOK_CLI_BIN.")]
+    CliBinaryNotFound,
     #[error("I/O error during host config operation: {0}")]
     Io(#[from] std::io::Error),
 }
@@ -41,8 +43,10 @@ pub enum HostClientId {
     CowokAi,
     Antigravity,
     ClaudeCode,
+    ClaudeDesktop,
     Codex,
     Cursor,
+    Windsurf,
     Opencode,
     VsCode,
 }
@@ -69,8 +73,10 @@ impl HostClientId {
         Self::CowokAi,
         Self::Antigravity,
         Self::ClaudeCode,
+        Self::ClaudeDesktop,
         Self::Codex,
         Self::Cursor,
+        Self::Windsurf,
         Self::Opencode,
         Self::VsCode,
     ];
@@ -80,8 +86,10 @@ impl HostClientId {
             "cowok_ai" | "cowok-ai" | "cowok" => Ok(Self::CowokAi),
             "antigravity" => Ok(Self::Antigravity),
             "claude_code" | "claude-code" | "claude" => Ok(Self::ClaudeCode),
+            "claude_desktop" | "claude-desktop" | "claudedesktop" => Ok(Self::ClaudeDesktop),
             "codex" => Ok(Self::Codex),
             "cursor" | "grok_build" | "grok-build" | "grokbuild" => Ok(Self::Cursor),
+            "windsurf" | "codeium" => Ok(Self::Windsurf),
             "opencode" | "open_code" | "open-code" => Ok(Self::Opencode),
             "vscode" | "vs-code" | "vs_code" => Ok(Self::VsCode),
             _ => Err(HostInstallError::UnsupportedHost {
@@ -95,8 +103,10 @@ impl HostClientId {
             Self::CowokAi => "cowok_ai",
             Self::Antigravity => "antigravity",
             Self::ClaudeCode => "claude_code",
+            Self::ClaudeDesktop => "claude_desktop",
             Self::Codex => "codex",
             Self::Cursor => "cursor",
+            Self::Windsurf => "windsurf",
             Self::Opencode => "opencode",
             Self::VsCode => "vscode",
         }
@@ -107,8 +117,10 @@ impl HostClientId {
             Self::CowokAi => "Cowok.ai",
             Self::Antigravity => "Antigravity",
             Self::ClaudeCode => "Claude Code",
+            Self::ClaudeDesktop => "Claude Desktop",
             Self::Codex => "Codex",
             Self::Cursor => "Grok Build",
+            Self::Windsurf => "Windsurf",
             Self::Opencode => "OpenCode",
             Self::VsCode => "VS Code",
         }
@@ -126,8 +138,23 @@ impl HostClientId {
             Self::CowokAi => ".cowok-ai/mcp.json",
             Self::Antigravity => ".gemini/antigravity/mcp_config.json",
             Self::ClaudeCode => ".claude.json",
+            Self::ClaudeDesktop => {
+                #[cfg(target_os = "macos")]
+                {
+                    "Library/Application Support/Claude/claude_desktop_config.json"
+                }
+                #[cfg(target_os = "windows")]
+                {
+                    "AppData/Roaming/Claude/claude_desktop_config.json"
+                }
+                #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+                {
+                    ".config/Claude/claude_desktop_config.json"
+                }
+            }
             Self::Codex => ".codex/config.toml",
             Self::Cursor => ".cursor/mcp.json",
+            Self::Windsurf => ".codeium/windsurf/mcp_config.json",
             Self::Opencode => ".config/opencode/opencode.json",
             Self::VsCode => ".vscode/mcp.json",
         }
@@ -253,26 +280,163 @@ pub fn reject_symlinks_in_path(target: &Path) -> Result<(), HostInstallError> {
     Ok(())
 }
 
-fn open_read_nofollow(path: &Path) -> Result<Option<File>, HostInstallError> {
-    reject_symlinks_in_path(path)?;
-    let mut opts = OpenOptions::new();
-    opts.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.custom_flags(libc::O_NOFOLLOW);
+#[cfg(unix)]
+fn open_read_nofollow_unix(path: &Path) -> Result<Option<File>, HostInstallError> {
+    use std::ffi::CString;
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    use std::os::unix::ffi::OsStrExt;
+
+    if !path.is_absolute() {
+        return Err(HostInstallError::MalformedConfig {
+            path: path.display().to_string(),
+            reason: "Host config path must be absolute".to_string(),
+        });
     }
-    match opts.open(path) {
-        Ok(file) => Ok(Some(file)),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(err) => {
-            #[cfg(unix)]
-            if err.raw_os_error() == Some(libc::ELOOP) {
+
+    let mut segments: Vec<std::ffi::OsString> = Vec::new();
+    let mut prefix_checked = PathBuf::from("/");
+    for comp in path.components() {
+        match comp {
+            Component::RootDir => {}
+            Component::CurDir => {}
+            Component::ParentDir | Component::Prefix(_) => {
                 return Err(HostInstallError::SymlinkRejected {
                     path: path.display().to_string(),
                 });
             }
-            Err(HostInstallError::Io(err))
+            Component::Normal(seg) => {
+                let candidate = prefix_checked.join(seg);
+                if segments.is_empty() && is_os_root_symlink(&candidate) {
+                    if let Ok(resolved) = fs::canonicalize(&candidate) {
+                        for rcomp in resolved.components() {
+                            if let Component::Normal(rseg) = rcomp {
+                                segments.push(rseg.to_os_string());
+                            }
+                        }
+                        prefix_checked = resolved;
+                        continue;
+                    }
+                }
+                segments.push(seg.to_os_string());
+                prefix_checked.push(seg);
+            }
+        }
+    }
+
+    let Some((file_name, dir_segments)) = segments.split_last() else {
+        return Err(HostInstallError::MalformedConfig {
+            path: path.display().to_string(),
+            reason: "Host config path is not a regular file".to_string(),
+        });
+    };
+
+    let root_c = CString::new("/").map_err(|_| HostInstallError::MalformedConfig {
+        path: path.display().to_string(),
+        reason: "Invalid NUL byte in path".to_string(),
+    })?;
+    // SAFETY: `root_c` is a valid NUL-terminated CString pointing to "/"; flags are read-only constants.
+    let root_raw = unsafe {
+        libc::open(
+            root_c.as_ptr(),
+            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC,
+        )
+    };
+    if root_raw < 0 {
+        return Err(HostInstallError::Io(std::io::Error::last_os_error()));
+    }
+    // SAFETY: `root_raw` is a newly opened, valid file descriptor checked `>= 0` and not owned elsewhere.
+    let mut cur_fd = unsafe { OwnedFd::from_raw_fd(root_raw) };
+
+    for seg in dir_segments {
+        let seg_c =
+            CString::new(seg.as_bytes()).map_err(|_| HostInstallError::MalformedConfig {
+                path: path.display().to_string(),
+                reason: "Invalid NUL byte in path component".to_string(),
+            })?;
+        // SAFETY: `cur_fd` is a live directory fd owned by this function and `seg_c` is a valid NUL-terminated CString.
+        let next_raw = unsafe {
+            libc::openat(
+                cur_fd.as_raw_fd(),
+                seg_c.as_ptr(),
+                libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+            )
+        };
+        if next_raw < 0 {
+            let err = std::io::Error::last_os_error();
+            return match err.raw_os_error() {
+                Some(libc::ENOENT) => Ok(None),
+                Some(libc::ELOOP) => Err(HostInstallError::SymlinkRejected {
+                    path: path.display().to_string(),
+                }),
+                Some(libc::ENOTDIR) => Err(HostInstallError::MalformedConfig {
+                    path: path.display().to_string(),
+                    reason: "Host config ancestor is not a directory".to_string(),
+                }),
+                _ => Err(HostInstallError::Io(err)),
+            };
+        }
+        // SAFETY: `next_raw` is a newly opened, valid directory fd checked `>= 0` and uniquely owned by `cur_fd`.
+        cur_fd = unsafe { OwnedFd::from_raw_fd(next_raw) };
+    }
+
+    let file_c =
+        CString::new(file_name.as_bytes()).map_err(|_| HostInstallError::MalformedConfig {
+            path: path.display().to_string(),
+            reason: "Invalid NUL byte in file name".to_string(),
+        })?;
+    // SAFETY: `cur_fd` is a live directory fd and `file_c` is a valid NUL-terminated CString; flags prevent symlink follow and FIFO blocking.
+    let file_raw = unsafe {
+        libc::openat(
+            cur_fd.as_raw_fd(),
+            file_c.as_ptr(),
+            libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC,
+        )
+    };
+    if file_raw < 0 {
+        let err = std::io::Error::last_os_error();
+        return match err.raw_os_error() {
+            Some(libc::ENOENT) => Ok(None),
+            Some(libc::ELOOP) => Err(HostInstallError::SymlinkRejected {
+                path: path.display().to_string(),
+            }),
+            _ => Err(HostInstallError::Io(err)),
+        };
+    }
+    // SAFETY: `file_raw` is a newly opened, valid file descriptor checked `>= 0` and not owned elsewhere.
+    let file = unsafe { File::from_raw_fd(file_raw) };
+    let meta = file.metadata()?;
+    if !meta.is_file() {
+        return Err(HostInstallError::MalformedConfig {
+            path: path.display().to_string(),
+            reason: "Host config path is not a regular file".to_string(),
+        });
+    }
+    Ok(Some(file))
+}
+
+fn open_read_nofollow(path: &Path) -> Result<Option<File>, HostInstallError> {
+    #[cfg(unix)]
+    {
+        open_read_nofollow_unix(path)
+    }
+    #[cfg(not(unix))]
+    {
+        reject_symlinks_in_path(path)?;
+        let mut opts = OpenOptions::new();
+        opts.read(true);
+        match opts.open(path) {
+            Ok(file) => {
+                let meta = file.metadata()?;
+                if !meta.is_file() {
+                    return Err(HostInstallError::MalformedConfig {
+                        path: path.display().to_string(),
+                        reason: "Host config path is not a regular file".to_string(),
+                    });
+                }
+                Ok(Some(file))
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(err) => Err(HostInstallError::Io(err)),
         }
     }
 }
@@ -354,6 +518,44 @@ impl AdvisoryFileLock {
     }
 }
 
+fn build_json_host_entry(
+    host: HostClientId,
+    server_command: &str,
+    server_args: &[String],
+) -> serde_json::Value {
+    match host {
+        HostClientId::Antigravity => serde_json::json!({
+            "command": server_command,
+            "args": server_args,
+            "disabled": false
+        }),
+        HostClientId::Opencode => {
+            let mut full_cmd = Vec::with_capacity(1 + server_args.len());
+            full_cmd.push(server_command.to_string());
+            full_cmd.extend(server_args.iter().cloned());
+            serde_json::json!({
+                "type": "local",
+                "command": full_cmd,
+                "enabled": true
+            })
+        }
+        HostClientId::VsCode => serde_json::json!({
+            "type": "stdio",
+            "command": server_command,
+            "args": server_args
+        }),
+        HostClientId::ClaudeDesktop
+        | HostClientId::Windsurf
+        | HostClientId::Cursor
+        | HostClientId::ClaudeCode
+        | HostClientId::CowokAi
+        | HostClientId::Codex => serde_json::json!({
+            "command": server_command,
+            "args": server_args
+        }),
+    }
+}
+
 /// Merges the `cowok-design` stanza into a JSON host config while preserving every sibling key and server.
 pub fn merge_json_host_config(
     existing_raw: &str,
@@ -391,28 +593,7 @@ pub fn merge_json_host_config(
             reason: format!("'{container_key}' must be a JSON object"),
         })?;
 
-    let entry = if host == HostClientId::Antigravity {
-        serde_json::json!({
-            "command": server_command,
-            "args": server_args,
-            "disabled": false
-        })
-    } else if host == HostClientId::Opencode {
-        let mut full_cmd = Vec::with_capacity(1 + server_args.len());
-        full_cmd.push(server_command.to_string());
-        full_cmd.extend(server_args.iter().cloned());
-        serde_json::json!({
-            "type": "local",
-            "command": full_cmd,
-            "enabled": true
-        })
-    } else {
-        serde_json::json!({
-            "type": "stdio",
-            "command": server_command,
-            "args": server_args
-        })
-    };
+    let entry = build_json_host_entry(host, server_command, server_args);
     let _ = server_url;
     servers_obj.insert(COWOK_SERVER_KEY.to_string(), entry);
 
@@ -444,14 +625,31 @@ fn escape_toml_string(raw: &str) -> String {
     out
 }
 
+#[derive(Debug, Clone)]
+enum ParsedTomlValue {
+    Str(String),
+    Bool(bool),
+    StrArray(Vec<String>),
+    InlineTable,
+    Other,
+}
+
+fn is_exact_cowok_toml_section(segments: &[String]) -> bool {
+    segments.len() == 2 && segments[0] == "mcp_servers" && segments[1] == COWOK_TOML_KEY
+}
+
 fn is_cowok_toml_section(segments: &[String]) -> bool {
     segments.len() >= 2 && segments[0] == "mcp_servers" && segments[1] == COWOK_TOML_KEY
 }
+
+const MAX_TOML_DEPTH: usize = 32;
+const MAX_HOST_CONFIG_BYTES: usize = 1_048_576;
 
 struct TomlStructuralParser<'a> {
     src: &'a str,
     bytes: &'a [u8],
     pos: usize,
+    depth: usize,
 }
 
 impl<'a> TomlStructuralParser<'a> {
@@ -460,6 +658,7 @@ impl<'a> TomlStructuralParser<'a> {
             src,
             bytes: src.as_bytes(),
             pos: 0,
+            depth: 0,
         }
     }
 
@@ -557,7 +756,7 @@ impl<'a> TomlStructuralParser<'a> {
         Err("Unterminated basic string".to_string())
     }
 
-    fn parse_multiline_basic_string(&mut self) -> Result<(), String> {
+    fn parse_multiline_basic_string(&mut self) -> Result<String, String> {
         if !self.starts_with("\"\"\"") {
             return Err(format!("Expected '\"\"\"' at byte {}", self.pos));
         }
@@ -571,16 +770,18 @@ impl<'a> TomlStructuralParser<'a> {
             self.pos += 1;
         }
 
+        let mut out = String::new();
         while self.pos < self.bytes.len() {
             if self.starts_with("\"\"\"") {
                 self.pos += 3;
                 // TOML allows up to 2 extra quotes at the end of a multiline basic string
                 let mut extra = 0;
                 while self.peek() == Some(b'"') && extra < 2 {
+                    out.push('"');
                     self.pos += 1;
                     extra += 1;
                 }
-                return Ok(());
+                return Ok(out);
             }
             let ch = self.src[self.pos..]
                 .chars()
@@ -597,8 +798,11 @@ impl<'a> TomlStructuralParser<'a> {
                     }
                 } else {
                     self.pos = saved;
-                    let _ = self.parse_escape_sequence()?;
+                    let esc = self.parse_escape_sequence()?;
+                    out.push(esc);
                 }
+            } else {
+                out.push(ch);
             }
         }
         Err("Unterminated multiline basic string".to_string())
@@ -619,10 +823,7 @@ impl<'a> TomlStructuralParser<'a> {
             b'\\' => Ok('\\'),
             b'u' => self.parse_unicode_escape(4),
             b'U' => self.parse_unicode_escape(8),
-            other => Err(format!(
-                "Invalid TOML escape sequence '\\{}'",
-                other as char
-            )),
+            _ => Err("Invalid TOML escape sequence".to_string()),
         }
     }
 
@@ -658,20 +859,34 @@ impl<'a> TomlStructuralParser<'a> {
         Err("Unterminated literal string".to_string())
     }
 
-    fn parse_multiline_literal_string(&mut self) -> Result<(), String> {
+    fn parse_multiline_literal_string(&mut self) -> Result<String, String> {
         if !self.starts_with("'''") {
             return Err(format!("Expected \"'''\" at byte {}", self.pos));
         }
         self.pos += 3;
+        if self.peek() == Some(b'\r') {
+            self.pos += 1;
+            if self.peek() == Some(b'\n') {
+                self.pos += 1;
+            }
+        } else if self.peek() == Some(b'\n') {
+            self.pos += 1;
+        }
+        let start = self.pos;
         while self.pos < self.bytes.len() {
             if self.starts_with("'''") {
+                let end = self.pos;
                 self.pos += 3;
                 let mut extra = 0;
                 while self.peek() == Some(b'\'') && extra < 2 {
                     self.pos += 1;
                     extra += 1;
                 }
-                return Ok(());
+                let mut out = self.src[start..end].to_string();
+                for _ in 0..extra {
+                    out.push('\'');
+                }
+                return Ok(out);
             }
             self.pos += 1;
         }
@@ -715,77 +930,110 @@ impl<'a> TomlStructuralParser<'a> {
         Ok(segments)
     }
 
-    fn parse_array(&mut self) -> Result<(), String> {
+    fn parse_array(&mut self) -> Result<ParsedTomlValue, String> {
         if self.peek() != Some(b'[') {
             return Err(format!("Expected '[' at byte {}", self.pos));
         }
-        self.pos += 1;
-        loop {
-            self.skip_ws_comments_newlines();
-            if self.peek() == Some(b']') {
-                self.pos += 1;
-                return Ok(());
-            }
-            self.parse_value()?;
-            self.skip_ws_comments_newlines();
-            match self.peek() {
-                Some(b',') => {
-                    self.pos += 1;
-                }
-                Some(b']') => {
-                    self.pos += 1;
-                    return Ok(());
-                }
-                _ => {
-                    return Err(format!(
-                        "Expected ',' or ']' in TOML array at byte {}",
-                        self.pos
-                    ))
-                }
-            }
+        self.depth += 1;
+        if self.depth > MAX_TOML_DEPTH {
+            return Err(format!("TOML nesting depth exceeded {MAX_TOML_DEPTH}"));
         }
+        self.pos += 1;
+        let res = (|| {
+            let mut all_strings = true;
+            let mut strings = Vec::new();
+            loop {
+                self.skip_ws_comments_newlines();
+                if self.peek() == Some(b']') {
+                    self.pos += 1;
+                    return Ok(if all_strings {
+                        ParsedTomlValue::StrArray(strings)
+                    } else {
+                        ParsedTomlValue::Other
+                    });
+                }
+                match self.parse_value()? {
+                    ParsedTomlValue::Str(s) => strings.push(s),
+                    _ => all_strings = false,
+                }
+                self.skip_ws_comments_newlines();
+                match self.peek() {
+                    Some(b',') => {
+                        self.pos += 1;
+                    }
+                    Some(b']') => {
+                        self.pos += 1;
+                        return Ok(if all_strings {
+                            ParsedTomlValue::StrArray(strings)
+                        } else {
+                            ParsedTomlValue::Other
+                        });
+                    }
+                    _ => {
+                        return Err(format!(
+                            "Expected ',' or ']' in TOML array at byte {}",
+                            self.pos
+                        ))
+                    }
+                }
+            }
+        })();
+        self.depth -= 1;
+        res
     }
 
     fn parse_inline_table(&mut self) -> Result<(), String> {
         if self.peek() != Some(b'{') {
             return Err(format!("Expected '{{' at byte {}", self.pos));
         }
+        self.depth += 1;
+        if self.depth > MAX_TOML_DEPTH {
+            return Err(format!("TOML nesting depth exceeded {MAX_TOML_DEPTH}"));
+        }
         self.pos += 1;
-        self.skip_inline_ws();
-        if self.peek() == Some(b'}') {
-            self.pos += 1;
-            return Ok(());
-        }
-        loop {
+        let res = (|| {
             self.skip_inline_ws();
-            let _ = self.parse_key_path()?;
-            self.skip_inline_ws();
-            if self.peek() != Some(b'=') {
-                return Err(format!("Expected '=' in inline table at byte {}", self.pos));
+            if self.peek() == Some(b'}') {
+                self.pos += 1;
+                return Ok(());
             }
-            self.pos += 1;
-            self.skip_inline_ws();
-            self.parse_value()?;
-            self.skip_inline_ws();
-            match self.peek() {
-                Some(b',') => {
-                    self.pos += 1;
+            let mut seen_inline_keys: HashSet<Vec<String>> = HashSet::new();
+            loop {
+                self.skip_inline_ws();
+                let inline_key = self.parse_key_path()?;
+                if !seen_inline_keys.insert(inline_key) {
+                    return Err("Duplicate key in TOML inline table".to_string());
                 }
-                Some(b'}') => {
-                    self.pos += 1;
-                    return Ok(());
+                self.skip_inline_ws();
+                if self.peek() != Some(b'=') {
+                    return Err(format!("Expected '=' in inline table at byte {}", self.pos));
                 }
-                _ => {
-                    return Err(format!(
-                        "Expected ',' or '}}' in inline table at byte {}",
-                        self.pos
-                    ));
+                self.pos += 1;
+                self.skip_inline_ws();
+                self.parse_value()?;
+                self.skip_inline_ws();
+                match self.peek() {
+                    Some(b',') => {
+                        self.pos += 1;
+                    }
+                    Some(b'}') => {
+                        self.pos += 1;
+                        return Ok(());
+                    }
+                    _ => {
+                        return Err(format!(
+                            "Expected ',' or '}}' in inline table at byte {}",
+                            self.pos
+                        ));
+                    }
                 }
             }
-        }
+        })();
+        self.depth -= 1;
+        res
     }
 
-    fn parse_bare_scalar(&mut self) -> Result<(), String> {
+    fn parse_bare_scalar(&mut self) -> Result<ParsedTomlValue, String> {
         let start = self.pos;
         while let Some(b) = self.peek() {
             if matches!(b, b' ' | b'\t' | b'\r' | b'\n' | b'#' | b',' | b']' | b'}') {
@@ -816,35 +1064,57 @@ impl<'a> TomlStructuralParser<'a> {
             }
         }
 
-        if is_valid_toml_bare_scalar(token) {
-            Ok(())
+        if token == "true" {
+            Ok(ParsedTomlValue::Bool(true))
+        } else if token == "false" {
+            Ok(ParsedTomlValue::Bool(false))
+        } else if is_valid_toml_bare_scalar(token) {
+            Ok(ParsedTomlValue::Other)
         } else {
-            Err(format!("Invalid TOML value '{token}'"))
+            Err("Invalid TOML scalar value".to_string())
         }
     }
 
-    fn parse_value(&mut self) -> Result<(), String> {
+    fn parse_value(&mut self) -> Result<ParsedTomlValue, String> {
         self.skip_inline_ws();
         if self.starts_with("\"\"\"") {
             self.parse_multiline_basic_string()
+                .map(ParsedTomlValue::Str)
         } else if self.starts_with("'''") {
             self.parse_multiline_literal_string()
+                .map(ParsedTomlValue::Str)
         } else {
             match self.peek() {
-                Some(b'"') => self.parse_basic_string().map(|_| ()),
-                Some(b'\'') => self.parse_literal_string().map(|_| ()),
+                Some(b'"') => self.parse_basic_string().map(ParsedTomlValue::Str),
+                Some(b'\'') => self.parse_literal_string().map(ParsedTomlValue::Str),
                 Some(b'[') => self.parse_array(),
-                Some(b'{') => self.parse_inline_table(),
+                Some(b'{') => self
+                    .parse_inline_table()
+                    .map(|()| ParsedTomlValue::InlineTable),
                 Some(_) => self.parse_bare_scalar(),
                 None => Err("Unexpected EOF where TOML value was expected".to_string()),
             }
         }
     }
 
-    fn parse_document_and_find_cowok_ranges(&mut self) -> Result<Vec<Range<usize>>, String> {
+    fn parse_document_with_options(
+        &mut self,
+        extract_codex: bool,
+    ) -> Result<(Vec<Range<usize>>, Option<CodexTomlEntry>), &'static str> {
         let mut explicit_tables: HashSet<Vec<String>> = HashSet::new();
+        let mut inline_tables: HashSet<Vec<String>> = HashSet::new();
+        let mut seen_keys: HashSet<Vec<String>> = HashSet::new();
+        let mut aot_counts: std::collections::HashMap<Vec<String>, usize> =
+            std::collections::HashMap::new();
         let mut removed_ranges: Vec<Range<usize>> = Vec::new();
         let mut active_cowok_range: Option<Range<usize>> = None;
+        let mut current_table: Vec<String> = Vec::new();
+        let mut current_table_scope: Vec<String> = Vec::new();
+
+        let mut saw_cowok = false;
+        let mut command: Option<String> = None;
+        let mut args: Vec<String> = Vec::new();
+        let mut disabled = false;
 
         loop {
             self.skip_ws_comments_newlines();
@@ -857,16 +1127,29 @@ impl<'a> TomlStructuralParser<'a> {
                     removed_ranges.push(range);
                 }
                 self.pos += 2;
-                let segments = self.parse_key_path()?;
+                let segments = self
+                    .parse_key_path()
+                    .map_err(|_| "HOST_CONFIG_INVALID_TOML")?;
                 self.skip_inline_ws();
                 if !self.starts_with("]]") {
-                    return Err(format!(
-                        "Unclosed array-of-tables header at byte {}",
-                        stmt_start
-                    ));
+                    return Err("HOST_CONFIG_INVALID_TOML");
                 }
                 self.pos += 2;
-                self.expect_line_end()?;
+                self.expect_line_end()
+                    .map_err(|_| "HOST_CONFIG_INVALID_TOML")?;
+                if is_exact_cowok_toml_section(&segments) {
+                    return Err("HOST_CONFIG_INVALID_ENTRY");
+                }
+                if inline_tables.contains(&segments) || seen_keys.contains(&segments) {
+                    return Err("HOST_CONFIG_INVALID_TOML");
+                }
+                let idx = aot_counts
+                    .entry(segments.clone())
+                    .and_modify(|c| *c += 1)
+                    .or_insert(0);
+                current_table = segments.clone();
+                current_table_scope = segments.clone();
+                current_table_scope.push(format!("#{idx}"));
                 if is_cowok_toml_section(&segments) {
                     active_cowok_range = Some(stmt_start..self.pos);
                 }
@@ -875,37 +1158,111 @@ impl<'a> TomlStructuralParser<'a> {
                     removed_ranges.push(range);
                 }
                 self.pos += 1;
-                let segments = self.parse_key_path()?;
+                let segments = self
+                    .parse_key_path()
+                    .map_err(|_| "HOST_CONFIG_INVALID_TOML")?;
                 self.skip_inline_ws();
                 if self.peek() != Some(b']') {
-                    return Err(format!("Unclosed table header at byte {}", stmt_start));
+                    return Err("HOST_CONFIG_INVALID_TOML");
                 }
                 self.pos += 1;
-                self.expect_line_end()?;
-                if !explicit_tables.insert(segments.clone()) {
-                    return Err(format!(
-                        "Duplicate TOML table header '[{}]'",
-                        segments.join(".")
-                    ));
+                self.expect_line_end()
+                    .map_err(|_| "HOST_CONFIG_INVALID_TOML")?;
+                if !explicit_tables.insert(segments.clone())
+                    || inline_tables.contains(&segments)
+                    || seen_keys.contains(&segments)
+                {
+                    return Err("HOST_CONFIG_INVALID_TOML");
+                }
+                for i in 1..segments.len() {
+                    let prefix = &segments[..i];
+                    if inline_tables.contains(prefix)
+                        || (seen_keys.contains(prefix) && !explicit_tables.contains(prefix))
+                    {
+                        return Err("HOST_CONFIG_INVALID_TOML");
+                    }
+                }
+                current_table = segments.clone();
+                current_table_scope = segments.clone();
+                if is_exact_cowok_toml_section(&segments) {
+                    saw_cowok = true;
                 }
                 if is_cowok_toml_section(&segments) {
                     active_cowok_range = Some(stmt_start..self.pos);
                 }
             } else {
-                let _key = self.parse_key_path()?;
+                let key = self
+                    .parse_key_path()
+                    .map_err(|_| "HOST_CONFIG_INVALID_TOML")?;
                 self.skip_inline_ws();
                 if self.peek() != Some(b'=') {
-                    return Err(format!(
-                        "Expected '=' in key-value pair at byte {}",
-                        self.pos
-                    ));
+                    return Err("HOST_CONFIG_INVALID_TOML");
                 }
                 self.pos += 1;
                 self.skip_inline_ws();
-                self.parse_value()?;
-                self.expect_line_end()?;
+                let val = self.parse_value().map_err(|_| "HOST_CONFIG_INVALID_TOML")?;
+                self.expect_line_end()
+                    .map_err(|_| "HOST_CONFIG_INVALID_TOML")?;
                 if let Some(ref mut range) = active_cowok_range {
                     range.end = self.pos;
+                }
+                let mut full_path = current_table.clone();
+                full_path.extend(key.clone());
+                let mut scoped_key = current_table_scope.clone();
+                scoped_key.extend(key.clone());
+                if explicit_tables.contains(&full_path)
+                    || inline_tables.contains(&full_path)
+                    || !seen_keys.insert(scoped_key.clone())
+                {
+                    return Err("HOST_CONFIG_INVALID_TOML");
+                }
+                for i in 1..scoped_key.len() {
+                    let prefix = &scoped_key[..i];
+                    if inline_tables.contains(prefix) {
+                        return Err("HOST_CONFIG_INVALID_TOML");
+                    }
+                }
+                if matches!(val, ParsedTomlValue::InlineTable) {
+                    inline_tables.insert(full_path.clone());
+                    if is_exact_cowok_toml_section(&full_path) {
+                        if extract_codex {
+                            return Err("HOST_CONFIG_INVALID_ENTRY");
+                        }
+                        removed_ranges.push(stmt_start..self.pos);
+                    }
+                }
+                if extract_codex
+                    && full_path.len() == 3
+                    && full_path[0] == "mcp_servers"
+                    && full_path[1] == COWOK_TOML_KEY
+                {
+                    saw_cowok = true;
+                    let field = &full_path[2];
+                    match field.as_str() {
+                        "command" => match val {
+                            ParsedTomlValue::Str(s) => command = Some(s),
+                            _ => return Err("HOST_CONFIG_INVALID_COMMAND_TYPE"),
+                        },
+                        "args" => match val {
+                            ParsedTomlValue::StrArray(v) => args = v,
+                            _ => return Err("HOST_CONFIG_INVALID_ARGS_TYPE"),
+                        },
+                        "enabled" => match val {
+                            ParsedTomlValue::Bool(true) => {}
+                            ParsedTomlValue::Bool(false) => disabled = true,
+                            _ => return Err("HOST_CONFIG_INVALID_BOOL_FLAG"),
+                        },
+                        "disabled" => match val {
+                            ParsedTomlValue::Bool(false) => {}
+                            ParsedTomlValue::Bool(true) => disabled = true,
+                            _ => return Err("HOST_CONFIG_INVALID_BOOL_FLAG"),
+                        },
+                        "type" => match val {
+                            ParsedTomlValue::Str(s) if s == "stdio" => {}
+                            _ => return Err("HOST_CONFIG_INVALID_TRANSPORT_TYPE"),
+                        },
+                        _ => {}
+                    }
                 }
             }
         }
@@ -914,7 +1271,27 @@ impl<'a> TomlStructuralParser<'a> {
             removed_ranges.push(range);
         }
 
-        Ok(removed_ranges)
+        let codex_entry = if extract_codex && saw_cowok {
+            Some((
+                command.ok_or("HOST_CONFIG_MISSING_COMMAND")?,
+                args,
+                disabled,
+            ))
+        } else {
+            None
+        };
+        Ok((removed_ranges, codex_entry))
+    }
+
+    fn parse_document_and_find_cowok_ranges(&mut self) -> Result<Vec<Range<usize>>, String> {
+        self.parse_document_with_options(false)
+            .map(|(ranges, _)| ranges)
+            .map_err(|code| code.to_string())
+    }
+
+    fn parse_codex_cowok_entry(&mut self) -> Result<Option<CodexTomlEntry>, &'static str> {
+        self.parse_document_with_options(true)
+            .map(|(_, entry)| entry)
     }
 }
 
@@ -1052,6 +1429,14 @@ pub fn merge_codex_toml_config(
 pub fn install_host_config(
     opts: &HostInstallOptions,
 ) -> Result<HostInstallReceipt, HostInstallError> {
+    let config_path_str = opts
+        .config_path
+        .to_str()
+        .ok_or_else(|| HostInstallError::MalformedConfig {
+            path: "<config>".to_string(),
+            reason: "Path is not valid UTF-8".to_string(),
+        })?
+        .to_string();
     reject_symlinks_in_path(&opts.config_path)?;
     reject_symlinks_in_path(&opts.backup_dir)?;
     fs::create_dir_all(&opts.backup_dir)?;
@@ -1100,6 +1485,13 @@ pub fn install_host_config(
     let now_ms = Utc::now().timestamp_millis();
     let backup_file_name = format!("{}-{}-{}.bak", opts.host.as_str(), now_ms, backup_id);
     let backup_path = opts.backup_dir.join(backup_file_name);
+    let backup_path_str = backup_path
+        .to_str()
+        .ok_or_else(|| HostInstallError::MalformedConfig {
+            path: "<backup>".to_string(),
+            reason: "Path is not valid UTF-8".to_string(),
+        })?
+        .to_string();
     write_atomic_nofollow(&backup_path, &existing_bytes)?;
 
     let merged_bytes = merged.as_bytes();
@@ -1110,13 +1502,895 @@ pub fn install_host_config(
         backup_id,
         host_id: opts.host.as_str().to_string(),
         display_name: opts.host.display_name().to_string(),
-        config_path: opts.config_path.display().to_string(),
-        backup_path: backup_path.display().to_string(),
+        config_path: config_path_str,
+        backup_path: backup_path_str,
         before_sha256,
         after_sha256,
         created_new,
         installed_at: now_ms,
     })
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HostConfigHealth {
+    /// One of `"healthy"`, `"broken_binary"`, `"malformed"`, or `"not_installed"`.
+    pub status: String,
+    pub configured_command: Option<String>,
+    pub detail: Option<String>,
+}
+
+fn is_disallowed_daemon_stem(path: &Path) -> bool {
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    stem == "harness-daemon" || stem == "harness_daemon"
+}
+
+fn is_cowok_cli_stem(path: &Path) -> bool {
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    stem == "cowok-design" || stem == "cowok_design"
+}
+
+/// Checks whether `path` is an existing regular executable whose filename stem is `cowok-design`
+/// (or `cowok_design`). Combined with `validate_canonical_cowok_cli`, this blocks symlinks named
+/// `cowok-design` that point to `harness-daemon`, `/bin/sh`, or any other binary.
+pub fn is_valid_cowok_cli_binary(path: &Path) -> bool {
+    if is_disallowed_daemon_stem(path) || !is_cowok_cli_stem(path) {
+        return false;
+    }
+    let Ok(meta) = fs::metadata(path) else {
+        return false;
+    };
+    if !meta.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if meta.permissions().mode() & 0o111 == 0 {
+            return false;
+        }
+    }
+    true
+}
+
+/// Excludes the running non-CLI daemon binary (e.g. `harness-daemon` or a renamed daemon binary)
+/// by file identity `(dev, ino)` and fails closed on executable/metadata lookup errors.
+/// `cowok-design` itself is the unified single binary serving both `up` and `mcp serve`.
+fn is_same_file_as_running_daemon(canonical: &Path) -> bool {
+    let Ok(cur_exe) = std::env::current_exe() else {
+        return true;
+    };
+    let Ok(cur_canon) = fs::canonicalize(&cur_exe) else {
+        return true;
+    };
+    if is_cowok_cli_stem(&cur_canon) {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let (Ok(cur_meta), Ok(cand_meta)) = (fs::metadata(&cur_canon), fs::metadata(canonical))
+        else {
+            return true;
+        };
+        cur_meta.dev() == cand_meta.dev() && cur_meta.ino() == cand_meta.ino()
+    }
+    #[cfg(not(unix))]
+    {
+        cur_canon == canonical
+    }
+}
+
+/// Canonicalizes `candidate` FIRST (fail-closed) and verifies the resolved target is a valid
+/// executable and NOT `harness-daemon` (defeats symlink `cowok-design -> harness-daemon` and
+/// hardlinks/copies matching the running daemon's file identity).
+fn validate_canonical_cowok_cli(candidate: &Path) -> Option<PathBuf> {
+    let canonical = fs::canonicalize(candidate).ok()?;
+    if is_valid_cowok_cli_binary(&canonical) && !is_same_file_as_running_daemon(&canonical) {
+        Some(canonical)
+    } else {
+        None
+    }
+}
+
+fn search_path_for_binary(name: &str) -> Option<PathBuf> {
+    let path_var = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path_var) {
+        if dir.as_os_str().is_empty() || !dir.is_absolute() {
+            continue;
+        }
+        let candidate = dir.join(name);
+        if let Some(resolved) = resolve_stable_cli_command_path(&candidate) {
+            return Some(resolved);
+        }
+    }
+    None
+}
+
+#[cfg(unix)]
+fn current_unix_euid() -> u32 {
+    // SAFETY: `libc::geteuid()` takes no arguments and has no preconditions.
+    unsafe { libc::geteuid() }
+}
+
+#[cfg(unix)]
+fn is_trusted_dir_meta(meta: &fs::Metadata, current_euid: u32) -> bool {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    if !meta.is_dir() {
+        return false;
+    }
+    let mode = meta.permissions().mode();
+    if mode & 0o002 != 0 {
+        return false;
+    }
+    if meta.uid() != current_euid && meta.uid() != 0 {
+        return false;
+    }
+    if mode & 0o020 != 0 {
+        let trusted_group = meta.gid() == 0 || (cfg!(target_os = "macos") && meta.gid() == 80);
+        if !trusted_group {
+            return false;
+        }
+    }
+    true
+}
+
+#[cfg(unix)]
+fn is_trusted_ancestor_chain(start: Option<&Path>, current_euid: u32) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let Some(first) = start else {
+        return false;
+    };
+    let mut cur = Some(first);
+    while let Some(dir) = cur {
+        let Ok(dmeta) = fs::symlink_metadata(dir) else {
+            return false;
+        };
+        if dmeta.file_type().is_symlink() {
+            if !is_os_root_symlink(dir) || dmeta.uid() != 0 {
+                return false;
+            }
+            let Ok(target_meta) = fs::metadata(dir) else {
+                return false;
+            };
+            if !is_trusted_dir_meta(&target_meta, current_euid) {
+                return false;
+            }
+            let Ok(resolved_dir) = fs::canonicalize(dir) else {
+                return false;
+            };
+            if !is_trusted_ancestor_chain(resolved_dir.parent(), current_euid) {
+                return false;
+            }
+        } else if !is_trusted_dir_meta(&dmeta, current_euid) {
+            return false;
+        }
+        cur = dir.parent();
+    }
+    true
+}
+
+fn is_trusted_daemon_cli_permissions(canonical: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let current_euid = current_unix_euid();
+        let Ok(meta) = fs::metadata(canonical) else {
+            return false;
+        };
+        if meta.permissions().mode() & 0o022 != 0 {
+            return false;
+        }
+        if meta.uid() != current_euid && meta.uid() != 0 {
+            return false;
+        }
+        is_trusted_ancestor_chain(canonical.parent(), current_euid)
+    }
+    #[cfg(not(unix))]
+    {
+        fs::symlink_metadata(canonical)
+            .map(|m| !m.file_type().is_symlink())
+            .unwrap_or(false)
+    }
+}
+
+fn resolve_lexical_link_target(base_dir: &Path, target: &Path) -> Option<PathBuf> {
+    let mut out = PathBuf::new();
+    let base_iter = if target.is_absolute() {
+        None
+    } else {
+        Some(base_dir.components())
+    };
+    if let Some(comps) = base_iter {
+        for comp in comps {
+            match comp {
+                Component::RootDir => out.push(Path::new("/")),
+                Component::Prefix(p) => out.push(p.as_os_str()),
+                Component::CurDir => {}
+                Component::ParentDir => {
+                    if !out.pop() {
+                        return None;
+                    }
+                }
+                Component::Normal(s) => out.push(s),
+            }
+        }
+    }
+    for comp in target.components() {
+        match comp {
+            Component::RootDir => out.push(Path::new("/")),
+            Component::Prefix(p) => out.push(p.as_os_str()),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                #[cfg(unix)]
+                {
+                    let Ok(meta) = fs::symlink_metadata(&out) else {
+                        return None;
+                    };
+                    if meta.file_type().is_symlink()
+                        || !is_trusted_dir_meta(&meta, current_unix_euid())
+                    {
+                        return None;
+                    }
+                }
+                if !out.pop() {
+                    return None;
+                }
+            }
+            Component::Normal(s) => out.push(s),
+        }
+    }
+    if out.is_absolute() {
+        Some(out)
+    } else {
+        None
+    }
+}
+
+const MAX_CLI_SYMLINK_HOPS: usize = 16;
+
+fn is_trusted_symlink_chain(start: &Path, expected_canonical: &Path) -> bool {
+    if !start.is_absolute()
+        || start
+            .components()
+            .any(|c| matches!(c, Component::ParentDir))
+        || !is_cowok_cli_stem(start)
+    {
+        return false;
+    }
+    let mut cur = start.to_path_buf();
+    for _ in 0..=MAX_CLI_SYMLINK_HOPS {
+        #[cfg(unix)]
+        let current_euid = current_unix_euid();
+        let Ok(meta) = fs::symlink_metadata(&cur) else {
+            return false;
+        };
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            if meta.uid() != current_euid && meta.uid() != 0 {
+                return false;
+            }
+            if !is_trusted_ancestor_chain(cur.parent(), current_euid) {
+                return false;
+            }
+        }
+        if meta.file_type().is_symlink() {
+            let Ok(target) = fs::read_link(&cur) else {
+                return false;
+            };
+            let Some(parent) = cur.parent() else {
+                return false;
+            };
+            let Some(next) = resolve_lexical_link_target(parent, &target) else {
+                return false;
+            };
+            cur = next;
+        } else {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                if meta.permissions().mode() & 0o022 != 0 {
+                    return false;
+                }
+            }
+            return fs::canonicalize(&cur).ok().as_deref() == Some(expected_canonical)
+                && is_trusted_daemon_cli_permissions(expected_canonical);
+        }
+    }
+    false
+}
+
+fn default_cli_bin_name() -> &'static str {
+    if cfg!(windows) {
+        "cowok-design.exe"
+    } else {
+        "cowok-design"
+    }
+}
+
+fn standard_cli_candidates(bin_name: &str, include_user_local: bool) -> Vec<PathBuf> {
+    #[cfg(not(windows))]
+    {
+        let mut std_candidates: Vec<PathBuf> = vec![
+            PathBuf::from("/opt/homebrew/bin").join(bin_name),
+            PathBuf::from("/usr/local/bin").join(bin_name),
+            PathBuf::from("/Applications/Cowok Design.app/Contents/MacOS").join(bin_name),
+        ];
+        if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+            std_candidates.push(home.join(".cowok-design/bin").join(bin_name));
+            std_candidates.push(
+                home.join("Applications/Cowok Design.app/Contents/MacOS")
+                    .join(bin_name),
+            );
+            if include_user_local {
+                std_candidates.push(home.join(".local/bin").join(bin_name));
+            }
+        }
+        std_candidates
+    }
+    #[cfg(windows)]
+    {
+        let _ = include_user_local;
+        let mut std_candidates = Vec::new();
+        if let Some(local_app_data) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) {
+            std_candidates.push(local_app_data.join("Cowok Design").join(bin_name));
+        }
+        if let Some(program_files) = std::env::var_os("ProgramFiles").map(PathBuf::from) {
+            std_candidates.push(program_files.join("Cowok Design").join(bin_name));
+        }
+        if let Some(user_profile) = std::env::var_os("USERPROFILE").map(PathBuf::from) {
+            std_candidates.push(
+                user_profile
+                    .join(".cowok-design")
+                    .join("bin")
+                    .join(bin_name),
+            );
+        }
+        std_candidates
+    }
+}
+
+fn resolve_stable_cli_command_path_with_aliases(
+    candidate: &Path,
+    aliases: &[PathBuf],
+) -> Option<PathBuf> {
+    if !candidate.is_absolute() {
+        return None;
+    }
+    let canonical = validate_canonical_cowok_cli(candidate)?;
+    if !is_trusted_daemon_cli_permissions(&canonical) {
+        return None;
+    }
+    if !is_trusted_symlink_chain(candidate, &canonical) {
+        return None;
+    }
+    for alias in aliases {
+        if is_trusted_symlink_chain(alias, &canonical) {
+            return Some(alias.clone());
+        }
+    }
+    let is_symlink = fs::symlink_metadata(candidate)
+        .ok()
+        .map(|m| m.file_type().is_symlink())
+        .unwrap_or(false);
+    if is_symlink {
+        return Some(candidate.to_path_buf());
+    }
+    Some(canonical)
+}
+
+/// Validates `candidate` via canonicalization, trusted ownership/ancestor permissions, and full
+/// symlink-hop verification (rejecting `harness-daemon`, non-executables, and untrusted paths),
+/// then preserves a trusted stable symlink alias (e.g. Homebrew `/opt/homebrew/bin/cowok-design`
+/// or `~/.cowok-design/bin/cowok-design`) so package upgrades do not break saved MCP configs.
+pub fn resolve_stable_cli_command_path(candidate: &Path) -> Option<PathBuf> {
+    let aliases = standard_cli_candidates(default_cli_bin_name(), true);
+    resolve_stable_cli_command_path_with_aliases(candidate, &aliases)
+}
+
+fn validate_trusted_daemon_cli(candidate: &Path) -> Option<PathBuf> {
+    if !candidate.is_absolute() {
+        return None;
+    }
+    let canonical = validate_canonical_cowok_cli(candidate)?;
+    if !is_same_file_as_running_daemon(&canonical)
+        && is_trusted_daemon_cli_permissions(&canonical)
+        && is_trusted_symlink_chain(candidate, &canonical)
+    {
+        Some(canonical)
+    } else {
+        None
+    }
+}
+
+fn resolve_cowok_cli_binary_inner(search_path: bool) -> Result<PathBuf, HostInstallError> {
+    // Non-Unix ACL checks are not yet implemented for daemon self-verification; fail closed.
+    if !search_path && !cfg!(unix) {
+        return Err(HostInstallError::CliBinaryNotFound);
+    }
+    let validator: fn(&Path) -> Option<PathBuf> = if search_path {
+        resolve_stable_cli_command_path
+    } else {
+        validate_trusted_daemon_cli
+    };
+    // 1. Explicit override (also used by deterministic tests)
+    if let Some(explicit_os) = std::env::var_os("COWOK_CLI_BIN") {
+        if !explicit_os.is_empty() {
+            if !search_path {
+                let s = explicit_os
+                    .to_str()
+                    .ok_or(HostInstallError::CliBinaryNotFound)?;
+                if s.trim() != s {
+                    return Err(HostInstallError::CliBinaryNotFound);
+                }
+                return validator(Path::new(&explicit_os))
+                    .ok_or(HostInstallError::CliBinaryNotFound);
+            }
+            let s = explicit_os
+                .to_str()
+                .ok_or(HostInstallError::CliBinaryNotFound)?;
+            let trimmed = s.trim();
+            if !trimmed.is_empty() {
+                return validator(Path::new(trimmed)).ok_or(HostInstallError::CliBinaryNotFound);
+            }
+        }
+    }
+
+    let bin_name = default_cli_bin_name();
+
+    // 2. Current executable ONLY when canonicalized target IS cowok-design
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(resolved_exe) = validator(&exe) {
+            if is_cowok_cli_stem(&resolved_exe) {
+                return Ok(resolved_exe);
+            }
+        }
+        // 3. Sibling binary (covers Tauri sidecar & target/{debug,release}/cowok-design)
+        if let Some(parent) = exe.parent() {
+            let sibling = parent.join(bin_name);
+            if let Some(found) = validator(&sibling) {
+                return Ok(found);
+            }
+            if let Some(grand) = parent.parent() {
+                let deps_sibling = grand.join(bin_name);
+                if let Some(found) = validator(&deps_sibling) {
+                    return Ok(found);
+                }
+            }
+        }
+    }
+
+    // 4. PATH lookup (ONLY for general CLI lookup, never for daemon self-verification)
+    if search_path {
+        if let Some(found) = search_path_for_binary(bin_name) {
+            return Ok(found);
+        }
+    }
+
+    // 5. Standard desktop/CLI install locations
+    for candidate in standard_cli_candidates(bin_name, search_path) {
+        if let Some(found) = validator(&candidate) {
+            return Ok(found);
+        }
+    }
+
+    Err(HostInstallError::CliBinaryNotFound)
+}
+
+/// Resolves a real, executable `cowok-design` CLI binary path.
+/// Canonicalizes before validating; never returns `harness-daemon` or a bare command name.
+pub fn resolve_cowok_cli_binary() -> Result<PathBuf, HostInstallError> {
+    resolve_cowok_cli_binary_inner(true)
+}
+
+/// Resolves a trusted `cowok-design` binary for daemon-owned execution without searching `PATH`.
+pub fn resolve_trusted_daemon_cli_binary() -> Result<PathBuf, HostInstallError> {
+    resolve_cowok_cli_binary_inner(false)
+}
+
+fn check_configured_command_health(command: &str, args: &[String]) -> HostConfigHealth {
+    let trimmed = command.trim();
+    if trimmed.is_empty() {
+        return HostConfigHealth {
+            status: "broken_binary".to_string(),
+            configured_command: None,
+            detail: Some("HOST_CONFIG_EMPTY_COMMAND".to_string()),
+        };
+    }
+    let cmd_path = Path::new(trimmed);
+    if !cmd_path.is_absolute() {
+        return HostConfigHealth {
+            status: "broken_binary".to_string(),
+            configured_command: None,
+            detail: Some("HOST_CONFIG_RELATIVE_COMMAND".to_string()),
+        };
+    }
+    let Some(canonical) = fs::canonicalize(cmd_path).ok() else {
+        return HostConfigHealth {
+            status: "broken_binary".to_string(),
+            configured_command: None,
+            detail: Some("HOST_CONFIG_BINARY_NOT_FOUND".to_string()),
+        };
+    };
+    if is_disallowed_daemon_stem(&canonical) {
+        return HostConfigHealth {
+            status: "broken_binary".to_string(),
+            configured_command: None,
+            detail: Some("HOST_CONFIG_POINTS_TO_DAEMON".to_string()),
+        };
+    }
+    if !is_valid_cowok_cli_binary(&canonical) || is_same_file_as_running_daemon(&canonical) {
+        return HostConfigHealth {
+            status: "broken_binary".to_string(),
+            configured_command: None,
+            detail: Some("HOST_CONFIG_INVALID_BINARY".to_string()),
+        };
+    }
+    if !is_trusted_daemon_cli_permissions(&canonical)
+        || !is_trusted_symlink_chain(cmd_path, &canonical)
+    {
+        return HostConfigHealth {
+            status: "broken_binary".to_string(),
+            configured_command: None,
+            detail: Some("HOST_CONFIG_UNTRUSTED_BINARY".to_string()),
+        };
+    }
+    let ordered_mcp_serve = args.len() >= 2
+        && args[0] == "mcp"
+        && args[1] == "serve"
+        && (args.len() == 2
+            || (args.len() == 4 && args[2] == "--workspace" && !args[3].trim().is_empty()));
+    if !ordered_mcp_serve {
+        return HostConfigHealth {
+            status: "broken_binary".to_string(),
+            configured_command: None,
+            detail: Some("HOST_CONFIG_INVALID_LAUNCH_ARGS".to_string()),
+        };
+    }
+    let Some(configured_cmd) = canonical.to_str().map(str::to_string) else {
+        return HostConfigHealth {
+            status: "broken_binary".to_string(),
+            configured_command: None,
+            detail: Some("HOST_CONFIG_NON_UTF8_PATH".to_string()),
+        };
+    };
+    HostConfigHealth {
+        status: "healthy".to_string(),
+        configured_command: Some(configured_cmd),
+        detail: None,
+    }
+}
+
+type CodexTomlEntry = (String, Vec<String>, bool);
+
+/// Inspects a host's real MCP config file on disk (openat O_NOFOLLOW | O_NONBLOCK, regular file,
+/// 1 MiB cap, structural TOML parser) and verifies launch path, disabled flags, transport, and args.
+pub fn inspect_host_config_health(host: HostClientId, config_path: &Path) -> HostConfigHealth {
+    let file = match open_read_nofollow(config_path) {
+        Ok(Some(f)) => f,
+        Ok(None) => {
+            return HostConfigHealth {
+                status: "not_installed".to_string(),
+                configured_command: None,
+                detail: None,
+            };
+        }
+        Err(HostInstallError::SymlinkRejected { .. }) => {
+            return HostConfigHealth {
+                status: "malformed".to_string(),
+                configured_command: None,
+                detail: Some("HOST_CONFIG_SYMLINK_REJECTED".to_string()),
+            };
+        }
+        Err(HostInstallError::MalformedConfig { .. }) => {
+            return HostConfigHealth {
+                status: "malformed".to_string(),
+                configured_command: None,
+                detail: Some("HOST_CONFIG_NOT_REGULAR_FILE".to_string()),
+            };
+        }
+        Err(_) => {
+            return HostConfigHealth {
+                status: "malformed".to_string(),
+                configured_command: None,
+                detail: Some("HOST_CONFIG_READ_ERROR".to_string()),
+            };
+        }
+    };
+    let mut raw_bytes = Vec::new();
+    if let Err(err) = file
+        .take((MAX_HOST_CONFIG_BYTES as u64) + 1)
+        .read_to_end(&mut raw_bytes)
+    {
+        return HostConfigHealth {
+            status: "malformed".to_string(),
+            configured_command: None,
+            detail: Some(format!("Failed to read config: {err}")),
+        };
+    }
+    if raw_bytes.len() > MAX_HOST_CONFIG_BYTES {
+        return HostConfigHealth {
+            status: "malformed".to_string(),
+            configured_command: None,
+            detail: Some(format!(
+                "Host config exceeds {MAX_HOST_CONFIG_BYTES} byte limit."
+            )),
+        };
+    }
+    let raw = match String::from_utf8(raw_bytes) {
+        Ok(s) => s,
+        Err(err) => {
+            return HostConfigHealth {
+                status: "malformed".to_string(),
+                configured_command: None,
+                detail: Some(format!("Host config is not valid UTF-8: {err}")),
+            };
+        }
+    };
+    if raw.trim().is_empty() {
+        return HostConfigHealth {
+            status: "not_installed".to_string(),
+            configured_command: None,
+            detail: None,
+        };
+    }
+
+    match host.config_format() {
+        HostConfigFormat::Json => {
+            let parsed: serde_json::Value = match serde_json::from_str(&raw) {
+                Ok(v) => v,
+                Err(_) => {
+                    return HostConfigHealth {
+                        status: "malformed".to_string(),
+                        configured_command: None,
+                        detail: Some("HOST_CONFIG_INVALID_JSON".to_string()),
+                    };
+                }
+            };
+            if !parsed.is_object() {
+                return HostConfigHealth {
+                    status: "malformed".to_string(),
+                    configured_command: None,
+                    detail: Some("HOST_CONFIG_INVALID_ROOT".to_string()),
+                };
+            }
+            let container = host.json_servers_container_key();
+            let Some(container_val) = parsed.get(container) else {
+                return HostConfigHealth {
+                    status: "not_installed".to_string(),
+                    configured_command: None,
+                    detail: None,
+                };
+            };
+            if !container_val.is_object() {
+                return HostConfigHealth {
+                    status: "malformed".to_string(),
+                    configured_command: None,
+                    detail: Some("HOST_CONFIG_INVALID_CONTAINER".to_string()),
+                };
+            }
+            let Some(entry) = container_val.get(COWOK_SERVER_KEY) else {
+                return HostConfigHealth {
+                    status: "not_installed".to_string(),
+                    configured_command: None,
+                    detail: None,
+                };
+            };
+            if !entry.is_object() {
+                return HostConfigHealth {
+                    status: "malformed".to_string(),
+                    configured_command: None,
+                    detail: Some("HOST_CONFIG_INVALID_ENTRY".to_string()),
+                };
+            }
+            let type_ok = match host {
+                HostClientId::Opencode => {
+                    entry.get("type").and_then(serde_json::Value::as_str) == Some("local")
+                }
+                HostClientId::VsCode => {
+                    entry.get("type").and_then(serde_json::Value::as_str) == Some("stdio")
+                }
+                HostClientId::ClaudeDesktop | HostClientId::Windsurf => entry.get("type").is_none(),
+                HostClientId::Antigravity
+                | HostClientId::ClaudeCode
+                | HostClientId::Cursor
+                | HostClientId::CowokAi => match entry.get("type") {
+                    None => true,
+                    Some(v) => v.as_str() == Some("stdio"),
+                },
+                HostClientId::Codex => false,
+            };
+            if !type_ok {
+                return HostConfigHealth {
+                    status: "malformed".to_string(),
+                    configured_command: None,
+                    detail: Some("HOST_CONFIG_INVALID_TRANSPORT_TYPE".to_string()),
+                };
+            }
+            let is_disabled = match entry.get("disabled") {
+                Some(serde_json::Value::Bool(b)) => *b,
+                Some(_) => {
+                    return HostConfigHealth {
+                        status: "malformed".to_string(),
+                        configured_command: None,
+                        detail: Some("HOST_CONFIG_INVALID_DISABLED_FLAG".to_string()),
+                    };
+                }
+                None => false,
+            } || match entry.get("enabled") {
+                Some(serde_json::Value::Bool(e)) => !*e,
+                Some(_) => {
+                    return HostConfigHealth {
+                        status: "malformed".to_string(),
+                        configured_command: None,
+                        detail: Some("HOST_CONFIG_INVALID_ENABLED_FLAG".to_string()),
+                    };
+                }
+                None => false,
+            };
+            if is_disabled {
+                return HostConfigHealth {
+                    status: "broken_binary".to_string(),
+                    configured_command: None,
+                    detail: Some("HOST_CONFIG_DISABLED".to_string()),
+                };
+            }
+            let (cmd_opt, launch_args) = if host == HostClientId::Opencode {
+                match entry.get("command") {
+                    Some(serde_json::Value::Array(arr)) => {
+                        let mut out = Vec::with_capacity(arr.len());
+                        for x in arr {
+                            let Some(item) = x.as_str() else {
+                                return HostConfigHealth {
+                                    status: "malformed".to_string(),
+                                    configured_command: None,
+                                    detail: Some("HOST_CONFIG_INVALID_ARGS_TYPE".to_string()),
+                                };
+                            };
+                            if item.trim().is_empty() {
+                                return HostConfigHealth {
+                                    status: "malformed".to_string(),
+                                    configured_command: None,
+                                    detail: Some("HOST_CONFIG_INVALID_COMMAND_TYPE".to_string()),
+                                };
+                            }
+                            out.push(item.to_string());
+                        }
+                        let mut iter = out.into_iter();
+                        let cmd = iter.next();
+                        (cmd, iter.collect())
+                    }
+                    Some(_) => {
+                        return HostConfigHealth {
+                            status: "malformed".to_string(),
+                            configured_command: None,
+                            detail: Some("HOST_CONFIG_INVALID_COMMAND_TYPE".to_string()),
+                        };
+                    }
+                    None => (None, Vec::new()),
+                }
+            } else {
+                match entry.get("command") {
+                    Some(serde_json::Value::String(s)) => {
+                        let args = match entry.get("args") {
+                            Some(serde_json::Value::Array(arr)) => {
+                                let mut out = Vec::with_capacity(arr.len());
+                                for x in arr {
+                                    let Some(item) = x.as_str() else {
+                                        return HostConfigHealth {
+                                            status: "malformed".to_string(),
+                                            configured_command: None,
+                                            detail: Some(
+                                                "HOST_CONFIG_INVALID_ARGS_TYPE".to_string(),
+                                            ),
+                                        };
+                                    };
+                                    out.push(item.to_string());
+                                }
+                                out
+                            }
+                            Some(_) => {
+                                return HostConfigHealth {
+                                    status: "malformed".to_string(),
+                                    configured_command: None,
+                                    detail: Some("HOST_CONFIG_INVALID_ARGS_TYPE".to_string()),
+                                };
+                            }
+                            None => Vec::new(),
+                        };
+                        (Some(s.clone()), args)
+                    }
+                    Some(_) => {
+                        return HostConfigHealth {
+                            status: "malformed".to_string(),
+                            configured_command: None,
+                            detail: Some("HOST_CONFIG_INVALID_COMMAND_TYPE".to_string()),
+                        };
+                    }
+                    None => (None, Vec::new()),
+                }
+            };
+            match cmd_opt {
+                Some(cmd) => check_configured_command_health(&cmd, &launch_args),
+                None => HostConfigHealth {
+                    status: "malformed".to_string(),
+                    configured_command: None,
+                    detail: Some("HOST_CONFIG_MISSING_COMMAND".to_string()),
+                },
+            }
+        }
+        HostConfigFormat::Toml => match TomlStructuralParser::new(&raw).parse_codex_cowok_entry() {
+            Err(code) => HostConfigHealth {
+                status: "malformed".to_string(),
+                configured_command: None,
+                detail: Some(code.to_string()),
+            },
+            Ok(None) => HostConfigHealth {
+                status: "not_installed".to_string(),
+                configured_command: None,
+                detail: None,
+            },
+            Ok(Some((_cmd, _args, true))) => HostConfigHealth {
+                status: "broken_binary".to_string(),
+                configured_command: None,
+                detail: Some("HOST_CONFIG_DISABLED".to_string()),
+            },
+            Ok(Some((cmd, launch_args, false))) => {
+                check_configured_command_health(&cmd, &launch_args)
+            }
+        },
+    }
+}
+
+/// Renders a copyable JSON/TOML configuration snippet and optional CLI command for `host`.
+pub fn render_host_config_snippet(
+    host: HostClientId,
+    server_command: &str,
+    server_args: &[String],
+) -> (String, Option<String>) {
+    let snippet = match host.config_format() {
+        HostConfigFormat::Json => {
+            let entry = build_json_host_entry(host, server_command, server_args);
+            let wrapper = serde_json::json!({
+                host.json_servers_container_key(): {
+                    COWOK_SERVER_KEY: entry
+                }
+            });
+            serde_json::to_string_pretty(&wrapper).unwrap_or_default()
+        }
+        HostConfigFormat::Toml => {
+            let args_fmt = server_args
+                .iter()
+                .map(|a| format!("\"{}\"", escape_toml_string(a)))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!(
+                "[mcp_servers.{COWOK_TOML_KEY}]\ncommand = \"{}\"\nargs = [{args_fmt}]",
+                escape_toml_string(server_command)
+            )
+        }
+    };
+
+    let cli_args = server_args.join(" ");
+    let cli_cmd = match host {
+        HostClientId::Antigravity => Some(format!(
+            "agy mcp add {COWOK_SERVER_KEY} -- \"{server_command}\" {cli_args}"
+        )),
+        HostClientId::ClaudeCode => Some(format!(
+            "claude mcp add {COWOK_SERVER_KEY} --scope user -- \"{server_command}\" {cli_args}"
+        )),
+        _ => None,
+    };
+    (snippet, cli_cmd)
 }
 
 /// Restores a host configuration file atomically from a verified SHA-256 backup.
