@@ -879,3 +879,25 @@ users:x:100:
     assert!(!is_sole_member_group_in_tables(1000, 9999, passwd, groups));
     assert!(!is_sole_member_group_in_tables(9999, 1000, passwd, groups));
 }
+
+#[test]
+fn epic20_exe_sibling_cli_candidates_supports_cargo_build_layout_only() {
+    use mcp_gateway::host_installer::exe_sibling_cli_candidates;
+    use std::path::Path;
+
+    let build_layout = Path::new(
+        "/home/runner/work/cowok-design/cowok-design/target/debug/build/harness-daemon/1f10ae1a9e0f9631/out/epic_20_mcp_2026-1f10ae1a9e0f9631",
+    );
+    let build_cands = exe_sibling_cli_candidates(build_layout, "cowok-design");
+    assert!(build_cands.contains(&std::path::PathBuf::from(
+        "/home/runner/work/cowok-design/cowok-design/target/debug/cowok-design"
+    )));
+
+    let deps_layout = Path::new("/repo/target/debug/deps/epic_20_mcp_2026-abc123");
+    let deps_cands = exe_sibling_cli_candidates(deps_layout, "cowok-design");
+    assert!(deps_cands.contains(&std::path::PathBuf::from("/repo/target/debug/cowok-design")));
+
+    let arbitrary_nested = Path::new("/opt/a/b/c/d/bin");
+    let arbitrary_cands = exe_sibling_cli_candidates(arbitrary_nested, "cowok-design");
+    assert!(!arbitrary_cands.contains(&std::path::PathBuf::from("/opt/cowok-design")));
+}

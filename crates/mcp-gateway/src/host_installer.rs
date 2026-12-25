@@ -2012,6 +2012,33 @@ fn validate_trusted_daemon_cli(candidate: &Path) -> Option<PathBuf> {
     }
 }
 
+/// Computes candidate sibling paths for a `cowok-design` CLI binary relative to `exe`:
+/// - `parent/{bin_name}` (Tauri sidecar & `target/{debug,release}/<bin>`)
+/// - `parent.parent()/{bin_name}` (legacy Cargo `target/{debug,release}/deps/<test>`)
+/// - `target/<profile>/{bin_name}` ONLY for Cargo 1.94+ `target/<profile>/build/<pkg>/<hash>/out/<bin>`
+pub fn exe_sibling_cli_candidates(exe: &Path, bin_name: &str) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let Some(parent) = exe.parent() else {
+        return out;
+    };
+    out.push(parent.join(bin_name));
+    if let Some(grand) = parent.parent() {
+        out.push(grand.join(bin_name));
+    }
+    if parent.file_name().and_then(|s| s.to_str()) == Some("out") {
+        if let Some(profile_dir) = parent
+            .parent()
+            .and_then(Path::parent)
+            .and_then(Path::parent)
+            .filter(|build_dir| build_dir.file_name().and_then(|s| s.to_str()) == Some("build"))
+            .and_then(Path::parent)
+        {
+            out.push(profile_dir.join(bin_name));
+        }
+    }
+    out
+}
+
 fn resolve_cowok_cli_binary_inner(search_path: bool) -> Result<PathBuf, HostInstallError> {
     // Non-Unix ACL checks are not yet implemented for daemon self-verification; fail closed.
     if !search_path && !cfg!(unix) {
@@ -2054,17 +2081,10 @@ fn resolve_cowok_cli_binary_inner(search_path: bool) -> Result<PathBuf, HostInst
                 return Ok(resolved_exe);
             }
         }
-        // 3. Sibling binary (covers Tauri sidecar & target/{debug,release}/cowok-design)
-        if let Some(parent) = exe.parent() {
-            let sibling = parent.join(bin_name);
-            if let Some(found) = validator(&sibling) {
+        // 3. Sibling binary (covers Tauri sidecar, target/{debug,release}/deps & build/<pkg>/<hash>/out)
+        for candidate in exe_sibling_cli_candidates(&exe, bin_name) {
+            if let Some(found) = validator(&candidate) {
                 return Ok(found);
-            }
-            if let Some(grand) = parent.parent() {
-                let deps_sibling = grand.join(bin_name);
-                if let Some(found) = validator(&deps_sibling) {
-                    return Ok(found);
-                }
             }
         }
     }
